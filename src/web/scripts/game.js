@@ -40,7 +40,7 @@ import {
   PLAYER_COLORS,
   TILE,
 } from "./constants.js";
-import { makeRound, heightAt, tileAt } from "./course.js";
+import { makeRound, heightAt, tileAt, blimpAt } from "./course.js";
 import { strike, step, quantise, ballAt } from "./physics.js";
 import { makeScene } from "./scene.js";
 import { dayNumber, daySeed, dayFromQuery } from "./daily.js";
@@ -350,15 +350,30 @@ export function boot({ createRenderer, w = window }) {
   }
 
   function settled(p) {
-    const f = p.result === "cup" ? "c" : p.result === "water" ? "w" : "r";
+    // Off a bridge counts as the water does: a stroke, and back.
+    const f =
+      p.result === "cup"
+        ? "c"
+        : p.result === "water" || p.result === "fell"
+          ? "w"
+          : "r";
     G.shots.push({ ...G.cur, x: p.x, z: p.z, f });
     G.ball = ballAt(p.x, p.z);
     G.putt = null;
     let done = false;
     if (f === "w") {
       G.strokes++;
-      sfx.water();
-      msg("Splash!", "one stroke, and back where you putted from", 1500);
+      if (p.result === "fell") {
+        sfx.fell();
+        msg(
+          "Off the bridge!",
+          "one stroke, and back where you putted from",
+          1500,
+        );
+      } else {
+        sfx.water();
+        msg("Splash!", "one stroke, and back where you putted from", 1500);
+      }
     }
     if (f === "c") {
       done = true;
@@ -921,6 +936,11 @@ export function boot({ createRenderer, w = window }) {
     if (G.putt) {
       step(G.putt);
       for (const h of G.putt.hits) (sfx[h] || sfx.wall)();
+      if (G.putt.hits.includes("pipe"))
+        msg("Back you go!", "that door leads backwards", 1500);
+      if (G.putt.hits.includes("cannon")) cannonFired(G.putt, true);
+      if (G.putt.hits.includes("aboard"))
+        msg("All aboard!", "next stop: the far side", 1600, true);
       if (G.putt.done) settled(G.putt);
     }
     const gh = G.ghost;
@@ -932,15 +952,13 @@ export function boot({ createRenderer, w = window }) {
       }
       if (gh.putt) {
         step(gh.putt);
+        if (gh.putt.hits.includes("cannon")) cannonFired(gh.putt, false);
         if (gh.putt.done) {
           const s = gh.shots[gh.idx++];
           gh.ball = ballAt(s.x, s.z);
           gh.putt = null;
           if (s.f === "w") gh.strokes++;
-          if (s.f === "c") {
-            gh.holed = true;
-            gh.mesh.visible = false;
-          }
+          if (s.f === "c") gh.holed = true;
           hudUpdate();
         }
       }
@@ -948,6 +966,7 @@ export function boot({ createRenderer, w = window }) {
     for (const o of G.others.values()) {
       if (!o.putt) continue;
       step(o.putt);
+      if (o.putt.hits.includes("cannon")) cannonFired(o.putt, false);
       if (o.putt.done) {
         o.ball = ballAt(o.putt.x, o.putt.z);
         o.putt = null;
@@ -955,13 +974,37 @@ export function boot({ createRenderer, w = window }) {
     }
   }
 
+  function cannonFired(p, mine) {
+    const sp = Math.hypot(p.vx, p.vz) || 1;
+    view.puff(
+      p.x,
+      heightAt(G.hole, p.x, p.z) + 0.36,
+      p.z,
+      p.vx / sp,
+      p.vz / sp,
+    );
+    if (!mine) return;
+    msg(
+      p.cannon.gun.side > 0 ? "Boom!" : "Boom! Backwards!",
+      "",
+      1100,
+      p.cannon.gun.side > 0,
+    );
+  }
+
   const spin = new THREE.Quaternion();
   const axis = new THREE.Vector3();
   function placeBall(mesh, b, p, dt) {
     if (!mesh) return;
+    // Out of sight inside a windmill, house or barn.
+    mesh.visible = !p?.tunnel;
     const x = p ? p.x : b.x,
       z = p ? p.z : b.z;
-    mesh.position.set(x, heightAt(G.hole, x, z) + BALL_R, z);
+    // Aboard the blimp it rides in the gondola, above the felt.
+    const y = p?.ride
+      ? blimpAt(G.hole.blimp, p.k + p.ticks).y + 0.22
+      : heightAt(G.hole, x, z);
+    mesh.position.set(x, y + BALL_R, z);
     if (p) {
       const sp = Math.hypot(p.vx, p.vz);
       if (sp > 0.01) {
@@ -975,10 +1018,14 @@ export function boot({ createRenderer, w = window }) {
   function draw(dt) {
     view.animate(G.k, time);
     placeBall(G.mesh, G.ball, G.putt, dt);
-    if (G.ghost) placeBall(G.ghost.mesh, G.ghost.ball, G.ghost.putt, dt);
+    if (G.ghost) {
+      placeBall(G.ghost.mesh, G.ghost.ball, G.ghost.putt, dt);
+      if (G.ghost.holed) G.ghost.mesh.visible = false;
+    }
     for (const o of G.others.values()) {
       placeBall(o.mesh, o.ball, o.putt, dt);
-      if (o.mesh) o.mesh.visible = !(o.done && o.pending[G.hi]?.f === "c");
+      if (o.mesh && o.done && o.pending[G.hi]?.f === "c")
+        o.mesh.visible = false;
     }
     if (G.phase === "aim" && (G.power > 0 || !drag)) {
       view.showAim(G.ball.x, ballY(G.ball) - BALL_R, G.ball.z, G.aimA, G.power);
@@ -993,7 +1040,9 @@ export function boot({ createRenderer, w = window }) {
     const c = view.camera;
     const target = G.putt || G.ball;
     if (!target) return;
-    const ty = heightAt(G.hole, target.x, target.z);
+    const ty = target.ride
+      ? blimpAt(G.hole.blimp, target.k + target.ticks).y
+      : heightAt(G.hole, target.x, target.z);
     if (G.overhead) {
       const [cx, cz, span] = holeSpan(G.hole);
       camPos.set(cx, span * 1.25 + 6, cz + span * 0.55 + 2);
@@ -1238,7 +1287,14 @@ export function boot({ createRenderer, w = window }) {
   title();
   frame();
 
-  const api = { G, startRound, putt, title, ballScreen: () => ballScreen() };
+  const api = {
+    G,
+    startRound,
+    putt,
+    title,
+    ballScreen: () => ballScreen(),
+    hole: (i) => startHole(i),
+  };
   // A handle for the browser play-tests (and a curious developer's console).
   if (env.DEV || /[?&]debug\b/.test(w.location.search)) w.__putt = api;
   return api;

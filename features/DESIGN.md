@@ -44,10 +44,57 @@ On the lane:
 | Sand | any middle tile | five times the rolling resistance |
 | Water | any middle tile, to one side | a stroke, and back where you putted from |
 
+Structures, bridges and the blimp (below) take a tile of their own.
+
 Par is 2, plus one for a turn, one for three turns, one for two or more of
-spinner, gate and water, and one for an eight-tile hole; 2 to 5.
+spinner, gate, water and structure, and one for an eight-tile hole; 2 to 5.
 
 Holes are named from two word lists ("Mud Bath", "Lazy Loop").
+
+## Structures
+
+A structure stands across a straight tile, rail to rail, so the only way on
+is through it. Doors are the cup's width. At most one a hole.
+
+| Structure | Doors | Where they go |
+|---|---|---|
+| Windmill | 1 or 3 | four sails turn in front; one down across the middle door shuts it |
+| House | 2 | each door to an exit in the back wall, or to a drain pipe |
+| Red barn | 3 | the same |
+| Pirate ship | 1 hatch, up a gangplank | out of one of five cannons: three onwards, two back at you |
+
+- A door leads either **onwards** (out of the back wall, at a different slot
+  from the one it went in by) or **backwards**: out of a drain pipe set in
+  the rail of the nearest clear earlier tile. At least one door always leads
+  on. Nothing says which is which.
+- The ball keeps 80% of its pace through a door, and always enough to clear
+  the exit.
+- The ship's gangplank is a short steep ramp: a soft putt rolls back down.
+  Which cannon fires is a hash of the hole's seed and the tick the ball went
+  in, so it looks random but replays exactly. Cannons fire at 8.5 units/s.
+
+## Bridges
+
+Modelled on the classic rope bridge: two raised platforms, the gap between
+them, a narrow plank deck (1.2 wide) across it on steel plates, posts and
+crossbars at each end, and rope rails that keep nothing in. Funnels at both
+ends steer the ball onto the deck. Off the side is a fall: a stroke, and back
+where you putted from. A bridge may climb or drop a level; a level one arches
+a little. One a hole at most.
+
+## The blimp
+
+A narrow ramp up to a rail, a dock beyond it, and a blimp that shuttles from
+the dock across a pond to a tile at least three further on (about four and a
+half on average). Up the ramp while it's docked and you ride; while it's
+away a red barrier knocks you back down the ramp. Carry on past the ramp's
+tile and a one-way flap stops the ball coming back for another go.
+
+- The timetable is in ticks: 2 s at the dock, the flight at 2.6 units/s,
+  1¼ s at the far side, the flight back. A ride replays exactly.
+- About three holes in ten have a blimp. Some holes are laid out as a
+  hairpin (up one leg, across, back down the other), the shape a blimp
+  shortcut wants.
 
 ## The ball
 

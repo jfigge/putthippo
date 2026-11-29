@@ -43,6 +43,10 @@ Rules that follow:
 - **Quantise before you play.** A putt is rounded (`quantise`) before the
   shooter's own copy is simulated, so the sender and the replay start from
   the same numbers.
+- **Random that replays.** Anything that looks random during a putt (which
+  cannon a ship fires) is a hash of the hole seed and the tick, and anything
+  that moves (sails, gates, spinners, the blimp's timetable) is a function
+  of the tick.
 - **Where it stopped is the truth.** Every putt that travels (link, room)
   carries its rest position; replays snap to it.
 
@@ -52,7 +56,8 @@ Rules that follow:
 - `constants`: every number the course and ball are built from
 - `rng`: seeded randomness (`mulberry32`, `hash`, `freshSeed`)
 - `daily`: day numbers (local calendar; #1 is 28 November 2026)
-- `course`: lays out a hole from a seed; `tileAt`, `heightAt`, `slopeAt`
+- `course`: lays out a hole from a seed (lane, ramps, bridges, obstacles,
+  structures, the blimp); `tileAt`, `heightAt`, `slopeAt`, `blimpAt`
 - `physics`: one putt, in fixed steps; everything is a capsule
 - `scene`: the three.js picture of a hole, balls, the aim arrow
 - `share`: the card, the challenge link (encode/decode), strokes helpers

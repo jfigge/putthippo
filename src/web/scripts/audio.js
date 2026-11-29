@@ -108,4 +108,29 @@ export const sfx = {
       tone(f, 0.18, { type: "square", vol: 0.1, delay: 0.3 + i * 0.1 }),
     ),
   tick: () => tone(1500, 0.03, { type: "square", vol: 0.06 }),
+  // Into a doorway: a hollow thunk, then a rumble down the chute.
+  in: () => {
+    tone(180, 0.12, { type: "triangle", vol: 0.3, slide: 0.6 });
+    noise(0.45, { vol: 0.12, freq: 300, q: 1.5, sweep: 0.6, delay: 0.05 });
+  },
+  out: () => tone(420, 0.1, { type: "triangle", vol: 0.25, slide: 1.4 }),
+  pipe: () => {
+    noise(0.25, { vol: 0.2, freq: 900, q: 2, sweep: 1.8 });
+    tone(300, 0.25, { type: "square", vol: 0.08, slide: 0.5, delay: 0.05 });
+  },
+  cannon: () => {
+    noise(0.6, { vol: 0.5, freq: 160, q: 0.8, sweep: 0.5 });
+    tone(90, 0.4, { type: "sine", vol: 0.45, slide: 0.5 });
+  },
+  aboard: () => {
+    tone(880, 0.25, { type: "sine", vol: 0.25 });
+    tone(1175, 0.35, { type: "sine", vol: 0.2, delay: 0.12 });
+  },
+  drop: () => tone(520, 0.18, { type: "triangle", vol: 0.25, slide: 0.6 }),
+  flap: () => tone(240, 0.08, { type: "square", vol: 0.1 }),
+  sail: () => tone(260, 0.06, { type: "square", vol: 0.1 }),
+  fell: () => {
+    tone(700, 0.35, { type: "sine", vol: 0.25, slide: 0.3 });
+    noise(0.12, { vol: 0.2, freq: 500, q: 1, delay: 0.35 });
+  },
 };

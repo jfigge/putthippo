@@ -41,8 +41,13 @@ binary. Run `make install` to do this up front.
   for fun.
 - **Free play:** a new course from a random seed, or a friend's course code
   (eight hex digits, shown at the end of a round). 9 or 18 holes.
-- **Rules:** water costs a stroke and puts you back where you putted from.
-  Eight strokes and the hole picks you up.
+- **On the course:** ramps, spinners, sliding gates, bumpers, sand and water;
+  windmills, houses, red barns and pirate ships whose doors lead on or send
+  you back; rope bridges between platforms; and a blimp that ferries the ball
+  across a pond if you catch it at its dock. `features/DESIGN.md` has the
+  details.
+- **Rules:** water, or falling off a bridge, costs a stroke and puts you back
+  where you putted from. Eight strokes and the hole picks you up.
 - `make web DAY=12` (or `make debug DAY=12`) plays course #12 instead of
   today's, to look at a course before players do. Built games ignore it.
 

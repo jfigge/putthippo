@@ -22,6 +22,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  blimpAt,
+  DOOR_W,
+  offBridge,
   makeHole,
   makeRound,
   holeSeed,
@@ -49,12 +52,14 @@ test("course #1 is the course #1 everyone played", () => {
   const r = makeRound(daySeed(1), 9);
   assert.deepEqual(
     r.map((h) => h.par),
-    [3, 3, 3, 4, 3, 3, 5, 5, 5],
+    [3, 3, 3, 5, 4, 2, 4, 3, 5],
   );
-  assert.equal(r[0].name, "Bubble Pond");
+  assert.equal(r[0].name, "Grumpy Shallows");
   assert.equal(hash(JSON.stringify(r, drop)), PINNED_DAY1);
 });
-const PINNED_DAY1 = 4283550756;
+// Re-pinned once, before release, when structures, bridges and the blimp
+// joined the course (no one had played course #1 yet).
+const PINNED_DAY1 = 3747163998;
 
 test("rng: integer arithmetic, so every engine agrees", () => {
   const r = mulberry32(42);
@@ -81,9 +86,24 @@ test("every hole is a lane: tee in the first tile, cup in the last, rails closed
             assert.ok(d > 1, `day ${day}: tiles ${i} and ${j} side by side`);
         });
       });
-      // Four edges a tile, less the ones the lane passes through.
+      // Four edges a tile, less the ones the lane passes through; a bridge
+      // tile's two side rails stop at its gap, a piece on each platform.
       const open = (h.tiles.length - 1) * 2;
-      assert.equal(h.walls.length, h.tiles.length * 4 - open);
+      const bridges = h.tiles.filter((t) => t.bridge).length;
+      const rails = h.walls.filter(
+        (w) => !w.deck && !w.part && !w.mouth,
+      ).length;
+      const mouth = h.walls.filter((w) => w.mouth).length;
+      assert.equal(
+        mouth,
+        h.blimp ? 2 : 0,
+        "the blimp ramp's mouth splits one rail in two",
+      );
+      assert.equal(
+        rails,
+        h.tiles.length * 4 - open - bridges * 2 - (h.blimp ? 1 : 0),
+      );
+      assert.equal(h.walls.filter((w) => w.part).length, bridges * 4);
       // Obstacles stand on the lane, inside its rails.
       for (const o of [
         ...h.bumpers,
@@ -94,7 +114,7 @@ test("every hole is a lane: tee in the first tile, cup in the last, rails closed
       ]) {
         const t = tileAt(h, o.x, o.z);
         assert.ok(t, "on the lane");
-        assert.ok(!t.ramp, "never on a ramp");
+        assert.ok(!t.ramp && !t.bridge, "never on a ramp or a bridge");
         assert.ok(
           Math.abs(o.x - t.cx) <= LANE_HALF &&
             Math.abs(o.z - t.cz) <= LANE_HALF,
@@ -112,6 +132,123 @@ test("every hole is a lane: tee in the first tile, cup in the last, rails closed
         );
       }
     }
+});
+
+test("structures: cup-sized doors, each to one exit, at least one onwards", () => {
+  const kinds = new Set();
+  let back = 0;
+  for (let day = 1; day <= 40; day++)
+    for (const h of makeRound(daySeed(day), 9)) {
+      assert.ok(h.structures.length <= 1);
+      for (const st of h.structures) {
+        kinds.add(st.kind);
+        const t = h.tiles[st.tile];
+        assert.equal(t.feature, "structure");
+        assert.ok(st.tile > 0 && st.tile < h.tiles.length - 1);
+        assert.ok(st.doors.length >= 1 && st.doors.length <= 3);
+        if (st.kind === "ship") {
+          assert.equal(st.doors.length, 1, "one hatch");
+          const guns = st.doors[0].exit.cannons;
+          assert.ok(
+            guns.some((g) => g.side > 0) && guns.some((g) => g.side < 0),
+          );
+          assert.ok(h.tiles[st.tile].plank, "up a gangplank");
+          continue;
+        }
+        assert.ok(
+          st.doors.some((d) => d.exit.kind === "onward"),
+          "a way on",
+        );
+        for (const d of st.doors) {
+          assert.ok(
+            Math.abs(d.c) + DOOR_W / 2 <= LANE_HALF,
+            "door inside the rails",
+          );
+          if (d.exit.kind === "pipe") {
+            back++;
+            assert.ok(d.exit.tileOut < st.tile, "a pipe goes back");
+            const u = tileAt(h, d.exit.x, d.exit.z);
+            assert.equal(
+              u,
+              h.tiles[d.exit.tileOut],
+              "and comes out on the lane",
+            );
+            assert.ok(Math.abs(Math.hypot(d.exit.dx, d.exit.dz) - 1) < 1e-9);
+          }
+        }
+        // Onward exits use different slots in the back wall.
+        const slots = st.doors
+          .filter((d) => d.exit.kind === "onward")
+          .map((d) => d.exit.c);
+        assert.equal(new Set(slots).size, slots.length);
+      }
+    }
+  assert.deepEqual([...kinds].sort(), ["barn", "house", "ship", "windmill"]);
+  assert.ok(back > 10, "some doors send you back");
+});
+
+test("bridges: a deck across a gap, sometimes climbing a level", () => {
+  let n = 0,
+    climbs = 0;
+  for (let day = 1; day <= 40; day++)
+    for (const h of makeRound(daySeed(day), 9))
+      for (const t of h.tiles.filter((t) => t.bridge)) {
+        n++;
+        const b = t.bridge;
+        if (b.to !== b.from) climbs++;
+        const P = (a, c = 0) => [
+          t.cx + b.dir[0] * a - b.dir[1] * c,
+          t.cz + b.dir[1] * a + b.dir[0] * c,
+        ];
+        assert.equal(heightAt(h, ...P(-1.8)), b.from * 0.9);
+        assert.equal(heightAt(h, ...P(1.8)), b.to * 0.9);
+        assert.ok(!offBridge(h, ...P(0, 0.4)), "on the deck");
+        assert.ok(offBridge(h, ...P(0, 0.8)), "off the side");
+        assert.ok(!offBridge(h, ...P(-1.6, 1.4)), "the platforms are solid");
+      }
+  assert.ok(n > 15 && climbs > 3);
+});
+
+test("blimps: a ramp to a rail, and a ride several tiles on", () => {
+  let n = 0,
+    hairpins = 0;
+  for (let day = 1; day <= 40; day++)
+    for (const h of makeRound(daySeed(day), 9)) {
+      const b = h.blimp;
+      if (!b) continue;
+      n++;
+      assert.ok(b.to - b.tile >= 3, "a real shortcut");
+      const t = h.tiles[b.tile];
+      assert.equal(t.feature, "blimp");
+      assert.ok(t.plank && Math.abs(t.plank.c) + t.plank.half <= LANE_HALF);
+      assert.ok(
+        !same(b.dir, t.outDir) && !same(b.dir, [-t.inDir[0], -t.inDir[1]]),
+        "up to a rail",
+      );
+      assert.equal(
+        tileAt(h, b.drop.x, b.drop.z),
+        h.tiles[b.to],
+        "set down on the lane",
+      );
+      assert.equal(
+        tileAt(h, b.from.x, b.from.z),
+        null,
+        "the dock is off the lane",
+      );
+      assert.ok(
+        Math.hypot(b.drop.x - h.cup.x, b.drop.z - h.cup.z) > 0.5,
+        "never on the cup",
+      );
+      // The timetable: docked, out, staying, back, round again.
+      const legs = new Set();
+      for (let k = 0; k < b.period; k += 10) legs.add(blimpAt(b, k).leg);
+      assert.deepEqual([...legs].sort(), ["back", "dock", "out", "stay"]);
+      const at = blimpAt(b, b.period * 3 - b.phase);
+      assert.equal(at.leg, "dock");
+      assert.ok(Math.abs(at.x - b.from.x) < 1e-9);
+      if (b.to - b.tile >= 4) hairpins++;
+    }
+  assert.ok(n > 20 && hairpins > 5, `${n} blimps`);
 });
 
 test("ramps climb one step across one tile, and pull the ball back down", () => {
@@ -162,6 +299,10 @@ test("later holes in a round are longer", () => {
   assert.ok(late > early);
   assert.equal(makeHole(5, 0, 1).tiles.length >= 3, true);
 });
+
+function same(a, b) {
+  return a[0] === b[0] && a[1] === b[1];
+}
 
 // JSON.stringify without the lookup map, which carries nothing new.
 function drop(k, v) {

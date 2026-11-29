@@ -22,7 +22,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { strike, step, simulate, quantise, ballAt } from "../physics.js";
-import { makeRound, tileAt } from "../course.js";
+import { makeRound, tileAt, STRUCT_BACK, STRUCT_FRONT } from "../course.js";
 import { daySeed } from "../daily.js";
 import { CUP_R, TILE, WALL_R, MAX_STROKES } from "../constants.js";
 
@@ -172,6 +172,239 @@ test("moving parts make the tick matter", () => {
       differs = r1.x !== r2.x || r1.z !== r2.z;
     }
   assert.ok(differs);
+});
+
+// The first structure (of a kind, if asked) in the first few weeks.
+function findStructure(pred = () => true) {
+  for (let day = 1; day <= 60; day++)
+    for (const h of makeRound(daySeed(day), 9))
+      for (const st of h.structures) if (pred(st)) return { h, st };
+  throw new Error("no such structure");
+}
+// A putt struck straight at door d from a tile's length in front of it,
+// stepped to the end, noting where it came out.
+function throughDoor(h, st, d, k = 0) {
+  const a = STRUCT_FRONT - 1.0;
+  const ball = ballAt(
+    st.x + st.dir[0] * a + st.cross[0] * d.c,
+    st.z + st.dir[1] * a + st.cross[1] * d.c,
+  );
+  const p = strike(h, ball, quantise(Math.atan2(st.dir[1], st.dir[0]), 0.3), k);
+  let went = null,
+    came = null,
+    hits = [];
+  while (!p.done) {
+    step(p);
+    hits.push(...p.hits);
+    if (p.tunnel && !went) went = true;
+    if (went && !came && !p.tunnel) came = { x: p.x, z: p.z };
+  }
+  return { p, went, came, hits };
+}
+
+test("a door swallows the ball and its exit gives it back", () => {
+  const { h, st } = findStructure(
+    (s) => s.kind === "house" || s.kind === "barn",
+  );
+  for (const d of st.doors) {
+    const r = throughDoor(h, st, d);
+    assert.ok(r.went, "into the door");
+    assert.ok(r.hits.includes("in"));
+    if (d.exit.kind === "onward") {
+      const back = STRUCT_BACK + 0.2;
+      const ax = (r.came.x - st.x) * st.dir[0] + (r.came.z - st.z) * st.dir[1];
+      assert.ok(ax > back, "out of the back wall");
+      assert.ok(r.hits.includes("out"));
+    } else {
+      assert.deepEqual(
+        [r.came.x, r.came.z].map((v) => +v.toFixed(6)),
+        [d.exit.x, d.exit.z].map((v) => +v.toFixed(6)),
+      );
+      assert.ok(r.hits.includes("pipe"));
+    }
+  }
+});
+
+test("some doors send the ball backwards, onto an earlier tile", () => {
+  const { h, st } = findStructure((s) =>
+    s.doors.some((d) => d.exit.kind === "pipe"),
+  );
+  const d = st.doors.find((d) => d.exit.kind === "pipe");
+  const r = throughDoor(h, st, d);
+  assert.ok(h.tiles.indexOf(tileAt(h, r.came.x, r.came.z)) < st.tile);
+});
+
+test("the door wall between doors is solid", () => {
+  const { h, st } = findStructure((s) => s.doors.length === 2);
+  const r = throughDoor(h, st, { c: 0 });
+  assert.ok(!r.went, "no door at the middle of a house");
+  const ax = (r.p.x - st.x) * st.dir[0] + (r.p.z - st.z) * st.dir[1];
+  assert.ok(ax < STRUCT_FRONT);
+});
+
+test("a windmill's sails sometimes shut its middle door", () => {
+  const { h, st } = findStructure((s) => s.kind === "windmill");
+  const mid = st.doors.find((d) => d.c === 0);
+  let inside = 0,
+    blocked = 0;
+  for (let k = 0; k < 600; k += 23) {
+    const r = throughDoor(h, st, mid, k);
+    if (r.went) inside++;
+    if (r.hits.includes("sail")) blocked++;
+  }
+  assert.ok(inside > 0 && blocked > 0, `in ${inside}, blocked ${blocked}`);
+});
+
+test("a ball rolled off a bridge's deck has fallen", () => {
+  for (let day = 1; day <= 60; day++)
+    for (const h of makeRound(daySeed(day), 9)) {
+      const t = h.tiles.find((t) => t.bridge && t.bridge.from === t.bridge.to);
+      if (!t) continue;
+      const b = t.bridge;
+      // From the near platform's corner, angled across the deck.
+      const start = ballAt(t.cx - b.dir[0] * 1.75, t.cz - b.dir[1] * 1.75);
+      const head = Math.atan2(b.dir[1], b.dir[0]);
+      const straight = simulate(h, start, quantise(head, 0.45), 0);
+      const skew = simulate(h, start, quantise(head + 0.32, 0.45), 0);
+      assert.notEqual(
+        straight.result,
+        "fell",
+        "straight down the middle stays on",
+      );
+      assert.equal(skew.result, "fell");
+      assert.deepEqual(
+        [skew.x, skew.z],
+        [start.x, start.z],
+        "back where it was putted from",
+      );
+      return;
+    }
+  assert.fail("no level bridge found");
+});
+
+test("the pirate ship: up the gangplank, out of a cannon the tick picks", () => {
+  const { h, st } = findStructure((s) => s.kind === "ship");
+  const hatch = st.doors[0];
+  const soft = throughDoor(h, st, hatch, 0);
+  const sides = new Set();
+  // Struck at different ticks, the ball goes in and comes out of different
+  // cannons; struck at the same tick, always the same one.
+  for (let k = 0; k < 400; k += 37) {
+    const a = STRUCT_FRONT - 1.6;
+    const ball = ballAt(st.x + st.dir[0] * a, st.z + st.dir[1] * a);
+    const head = Math.atan2(st.dir[1], st.dir[0]);
+    const p1 = strike(h, ball, quantise(head, 0.55), k);
+    const p2 = strike(h, ball, quantise(head, 0.55), k);
+    let gun1 = null,
+      gun2 = null;
+    while (!p1.done) {
+      step(p1);
+      if (p1.cannon && !gun1) gun1 = p1.cannon.gun;
+    }
+    while (!p2.done) {
+      step(p2);
+      if (p2.cannon && !gun2) gun2 = p2.cannon.gun;
+    }
+    assert.ok(gun1, "fired");
+    assert.equal(gun1, gun2, "the same tick, the same cannon");
+    sides.add(`${gun1.side}:${gun1.c}`);
+  }
+  assert.ok(sides.size >= 3, `cannons used: ${[...sides]}`);
+  assert.ok(soft, "a soft putt is still a putt");
+});
+
+test("too soft up the gangplank and the ball rolls back down", () => {
+  const { h, st } = findStructure((s) => s.kind === "ship");
+  const a = STRUCT_FRONT - 1.6;
+  const ball = ballAt(st.x + st.dir[0] * a, st.z + st.dir[1] * a);
+  const p = strike(
+    h,
+    ball,
+    quantise(Math.atan2(st.dir[1], st.dir[0]), 0.16),
+    0,
+  );
+  let went = false;
+  while (!p.done) {
+    step(p);
+    if (p.tunnel) went = true;
+  }
+  assert.ok(!went);
+  const ax = (p.x - st.x) * st.dir[0] + (p.z - st.z) * st.dir[1];
+  assert.ok(ax < STRUCT_FRONT - 1.0, "back at the foot");
+});
+
+// The first blimp, and a putt from its tile's middle straight up its ramp.
+function blimpHole() {
+  for (let day = 1; day <= 60; day++)
+    for (const h of makeRound(daySeed(day), 9)) if (h.blimp) return h;
+  throw new Error("no blimp");
+}
+function upTheRamp(h, k, power = 0.5) {
+  const b = h.blimp,
+    t = h.tiles[b.tile];
+  const cr = [-b.dir[1], b.dir[0]];
+  const ball = ballAt(
+    t.cx + cr[0] * b.c - b.dir[0] * 0.3,
+    t.cz + cr[1] * b.c - b.dir[1] * 0.3,
+  );
+  return strike(h, ball, quantise(Math.atan2(b.dir[1], b.dir[0]), power), k);
+}
+
+test("up the ramp while the blimp is docked: carried to the far side", () => {
+  const h = blimpHole(),
+    b = h.blimp;
+  const k = b.period - b.phase; // the moment it docks
+  const p = upTheRamp(h, k);
+  let rode = false,
+    dropped = null;
+  while (!p.done) {
+    step(p);
+    if (p.ride) rode = true;
+    if (p.hits.includes("drop")) dropped = { x: p.x, z: p.z };
+  }
+  assert.ok(rode, "aboard");
+  assert.deepEqual(dropped, { x: b.drop.x, z: b.drop.z });
+  assert.ok(
+    h.tiles.indexOf(tileAt(h, p.x, p.z)) >= b.to - 1 || p.result === "cup",
+  );
+});
+
+test("while the blimp is away the barrier sends the ball back", () => {
+  const h = blimpHole(),
+    b = h.blimp;
+  const k = b.period - b.phase + 240 + 30; // just after it leaves
+  const p = upTheRamp(h, k);
+  let rode = false;
+  while (!p.done) {
+    step(p);
+    if (p.ride) rode = true;
+  }
+  assert.ok(!rode);
+  assert.equal(
+    tileAt(h, p.x, p.z),
+    h.tiles[b.tile],
+    "still on the dock's tile",
+  );
+});
+
+test("past the blimp's tile, the flap won't let the ball back", () => {
+  const h = blimpHole(),
+    b = h.blimp,
+    t = h.tiles[b.tile];
+  const next = h.tiles[b.tile + 1];
+  const f = t.outDir;
+  // From the next tile, putted hard back toward the blimp's tile.
+  const start = ballAt(next.cx, next.cz);
+  const r = simulate(h, start, quantise(Math.atan2(-f[1], -f[0]), 0.8), 0);
+  assert.notEqual(tileAt(h, r.x, r.z), t);
+  // But from the blimp's tile, out through it is fine.
+  const out = simulate(
+    h,
+    ballAt(t.cx, t.cz),
+    quantise(Math.atan2(f[1], f[0]), 0.5),
+    0,
+  );
+  assert.notEqual(tileAt(h, out.x, out.z), t);
 });
 
 test("quantise rounds to the thousandth and clamps power", () => {

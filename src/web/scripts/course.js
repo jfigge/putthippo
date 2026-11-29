@@ -31,7 +31,56 @@
 // scene.js builds the meshes. Neither may draw randomness of its own.
 
 import { mulberry32, hash } from "./rng.js";
-import { TILE, STEP_H, WALL_R } from "./constants.js";
+import { TILE, STEP_H, WALL_R, CUP_R, BALL_R } from "./constants.js";
+
+// ── Structures and bridges ───────────────────────────────────────────────────
+// A structure stands across a straight tile, rail to rail, so the only way
+// on is through one of its doors. Each door is the cup's width and leads to
+// one exit: out of the back wall (onwards) or out of a drain pipe in the
+// rail of an earlier tile (back you go). Which door goes where is the
+// player's to find out. A bridge is a narrow plank deck across a gap between
+// two platforms, with rope rails that keep nothing in: funnels at both ends
+// steer the ball onto it, and a ball that rolls off the side has fallen
+// (a stroke, and back where it was putted from). It may climb or drop a
+// level on the way, or arch a little if it doesn't.
+export const DOOR_W = CUP_R * 2;
+export const STRUCT_FRONT = -0.8; // the door wall, along the lane from the tile centre
+export const STRUCT_BACK = 0.8;
+export const FACE_R = 0.06; // the walls' collision thickness
+export const BRIDGE = { half: 0.6, span: 1.3, hump: 0.3 };
+const KINDS = {
+  windmill: { doors: [[0], [-1.2, 0, 1.2]] },
+  house: { doors: [[-0.9, 0.9]] },
+  barn: { doors: [[-1.2, 0, 1.2]] },
+  ship: { doors: [[0]] },
+};
+// A pirate ship: one hatch, up a gangplank, and five cannons — three on the
+// far broadside (onwards) and two on the near one (back at you). Which one
+// fires is decided by the tick the ball went in (physics.js), so it looks
+// random and still replays the same on every machine.
+export const PLANK = { len: 1.1, rise: 0.38 };
+const CANNONS = [
+  { side: 1, c: -1.2 },
+  { side: 1, c: 0 },
+  { side: 1, c: 1.2 },
+  { side: -1, c: -1.3 },
+  { side: -1, c: 1.3 },
+];
+
+// The blimp: a dock beyond the rail at a corner, a narrow ramp up to it
+// straight ahead, and a blimp that shuttles from there to a tile several
+// turns further on, across a pond. Up the ramp while it's docked and you
+// ride; while it's away a barrier sends you back down. Past the corner a
+// one-way flap stops the ball coming back for another go. Its timetable is
+// in ticks, so a ride replays exactly.
+export const BLIMP = {
+  ramp: { len: 1.05, rise: 0.36 },
+  wait: 240, // at the dock, ticks
+  stay: 150, // at the far end
+  speed: 2.6, // units a second, under way
+  low: 0.42, // the gondola's floor at the far side, above the felt there
+  high: 2.6, // halfway across
+};
 
 // Grid directions, as [dx, dz]. North is −z: the camera starts at +z looking
 // up the first tile.
@@ -92,7 +141,10 @@ export function makeRound(seed, holes) {
 export function makeHole(seed, index = 0, total = 9) {
   const r = mulberry32(seed);
   const d = total > 1 ? index / (total - 1) : 0.5; // how far into the round
-  const path = walk(r, d);
+  // Now and then a hairpin: up one leg, across, and back down the other,
+  // which is the shape a blimp shortcut wants.
+  const hook = d > 0.15 && r.chance(0.3);
+  const path = hook ? hairpin(r) : walk(r, d);
   const tiles = path.map(([gx, gz], i) => ({
     gx,
     gz,
@@ -108,23 +160,43 @@ export function makeHole(seed, index = 0, total = 9) {
   const last = tiles.length - 1;
   const straight = (t) => t.inDir && t.outDir && same(t.inDir, t.outDir);
 
-  // Ramps, on straight tiles between the tee and the cup, never two running.
-  let level = 0;
+  // Ramps and bridges, on straight tiles between the tee and the cup, never
+  // two running; one bridge a hole at most.
+  let level = 0,
+    bridged = false;
   for (let i = 0; i <= last; i++) {
     const t = tiles[i];
     t.level = level;
-    if (
-      i > 0 &&
-      i < last &&
-      straight(t) &&
-      !tiles[i - 1].ramp &&
-      r.chance(0.22 + 0.25 * d)
-    ) {
+    const prev = tiles[i - 1];
+    if (i === 0 || i === last || !straight(t) || prev.ramp || prev.bridge)
+      continue;
+    if (r.chance(0.22 + 0.25 * d)) {
       const up = level <= -1 || (level < 2 && r.chance(0.62));
       t.ramp = { from: level, to: level + (up ? 1 : -1), dir: t.inDir };
       level = t.ramp.to;
+    } else if (!bridged && r.chance(0.16 + 0.08 * d)) {
+      bridged = true;
+      const rise = level <= -1 ? 1 : level >= 2 ? -1 : r.pick([0, 0, 1, -1]);
+      t.feature = "bridge";
+      t.bridge = { ...BRIDGE, dir: t.inDir, from: level, to: level + rise };
+      level += rise;
     }
   }
+
+  // The tee at the back of the first tile; the cup toward the far edge of the
+  // last, off to one side or the other.
+  const t0 = tiles[0],
+    tl = tiles[last];
+  const tee = { x: t0.cx - t0.outDir[0] * 1.0, z: t0.cz - t0.outDir[1] * 1.0 };
+  const cs = r.range(-0.9, 0.9),
+    cr = right(tl.inDir);
+  const cup = {
+    x: tl.cx + tl.inDir[0] * 0.7 + cr[0] * cs,
+    z: tl.cz + tl.inDir[1] * 0.7 + cr[1] * cs,
+  };
+
+  const blimp =
+    hook || (d > 0.1 && r.chance(0.15)) ? makeBlimp(r, tiles, cup) : null;
 
   // Obstacles. The tee and the cup's tile stay clear; spinners and gates
   // want a straight tile, so the ball meets them head on.
@@ -132,19 +204,25 @@ export function makeHole(seed, index = 0, total = 9) {
     spinners = [],
     gates = [],
     sands = [],
-    waters = [];
+    waters = [],
+    structures = [];
   let moving = 0;
   for (let i = 1; i < last; i++) {
     const t = tiles[i];
-    if (t.ramp) continue;
+    if (t.ramp || t.bridge || t.feature || t.landing) continue;
     const dir = t.inDir,
       cross = right(dir);
     const at = (along, side) => [
       t.cx + dir[0] * along + cross[0] * side,
       t.cz + dir[1] * along + cross[1] * side,
     ];
-    const roll = r.next();
     const sp = straight(t);
+    if (sp && !structures.length && r.chance(0.2 + 0.15 * d)) {
+      t.feature = "structure";
+      structures.push(makeStructure(r, tiles, i));
+      continue;
+    }
+    const roll = r.next();
     const movingOk = sp && (d >= 0.3 || moving === 0);
     const f =
       roll < 0.34 - 0.18 * d
@@ -208,23 +286,38 @@ export function makeHole(seed, index = 0, total = 9) {
     }
   }
 
-  // The tee at the back of the first tile; the cup toward the far edge of the
-  // last, off to one side or the other.
-  const t0 = tiles[0],
-    tl = tiles[last];
-  const tee = { x: t0.cx - t0.outDir[0] * 1.0, z: t0.cz - t0.outDir[1] * 1.0 };
-  const cs = r.range(-0.9, 0.9),
-    cr = right(tl.inDir);
-  const cup = {
-    x: tl.cx + tl.inDir[0] * 0.7 + cr[0] * cs,
-    z: tl.cz + tl.inDir[1] * 0.7 + cr[1] * cs,
-  };
-
   const walls = railsOf(tiles);
+  if (blimp) {
+    // A gap in the corner's far rail for the ramp's mouth.
+    const t = tiles[blimp.tile];
+    const mx = t.cx + blimp.dir[0] * HALF,
+      mz = t.cz + blimp.dir[1] * HALF;
+    const k = walls.findIndex(
+      (w) =>
+        w.tile === blimp.tile &&
+        Math.abs((w.ax + w.bx) / 2 - mx) < 1e-6 &&
+        Math.abs((w.az + w.bz) / 2 - mz) < 1e-6,
+    );
+    const cr = right(blimp.dir);
+    const P = (c) => [mx + cr[0] * c, mz + cr[1] * c];
+    const h = blimp.ramp.half + 0.02;
+    walls.splice(k, 1);
+    for (const [c0, c1] of [
+      [-HALF, blimp.c - h],
+      [blimp.c + h, HALF],
+    ]) {
+      const [ax, az] = P(c0),
+        [bx, bz] = P(c1);
+      walls.push({ ax, az, bx, bz, r: WALL_R, tile: blimp.tile, mouth: true });
+    }
+  }
+  tiles.forEach((t, i) => t.bridge && walls.push(...bridgeRails(t, i)));
+  const faces = structures.flatMap(structureFaces);
   const turns = tiles.filter(
     (t) => t.inDir && t.outDir && !same(t.inDir, t.outDir),
   ).length;
-  const hazards = spinners.length + gates.length + waters.length;
+  const hazards =
+    spinners.length + gates.length + waters.length + structures.length;
   const par = Math.max(
     2,
     Math.min(
@@ -248,6 +341,9 @@ export function makeHole(seed, index = 0, total = 9) {
     gates,
     sands,
     waters,
+    structures,
+    faces,
+    blimp,
     lookup: new Map(tiles.map((t, i) => [key(t.gx, t.gz), i])),
   };
   hole.scenery = scenery(r, hole);
@@ -298,6 +394,19 @@ function walk(r, d) {
   ];
 }
 
+// A hairpin: a legs of up to four tiles, three across (the corners and one
+// between, so the legs are a tile apart), and back down b.
+function hairpin(r) {
+  const a = r.int(3, 4),
+    b = r.int(2, Math.min(a, 7 - a)),
+    side = r.chance(0.5) ? 1 : -1;
+  const path = [];
+  for (let k = 0; k < a; k++) path.push([0, -k]);
+  path.push([side, -(a - 1)], [2 * side, -(a - 1)]);
+  for (let k = 1; k <= b; k++) path.push([2 * side, -(a - 1) + k]);
+  return path;
+}
+
 // May the walk step to (x, z) from (fx, fz)? Not onto the lane, and not next
 // to any of it but the tile it came from.
 function free(x, z, fx, fz, seen) {
@@ -309,6 +418,214 @@ function free(x, z, fx, fz, seen) {
     if (seen.has(key(nx, nz))) return false;
   }
   return true;
+}
+
+// A structure on tile i: its kind, its doors, and where each one leads. At
+// least one door always leads onwards; the rest may send the ball back
+// through a pipe set in the rail of an earlier tile.
+// A blimp, if the lane bends back on itself somewhere: a tile with a rail
+// facing a tile at least three further on, close enough to fly to. The ramp
+// runs up to that rail, so taking the blimp is a putt off the line of the
+// lane; carry on past it and the one-way flap keeps you from coming back.
+function makeBlimp(r, tiles, cup) {
+  const last = tiles.length - 1;
+  const free = (t) => !t.feature && !t.ramp && !t.bridge && !t.plank;
+  const options = [];
+  for (let i = 1; i <= last - 3; i++) {
+    const t = tiles[i];
+    if (!free(t)) continue;
+    for (const d of DIRS) {
+      if (same(d, [-t.inDir[0], -t.inDir[1]]) || same(d, t.outDir)) continue;
+      const dock = [t.cx + d[0] * (HALF + 0.75), t.cz + d[1] * (HALF + 0.75)];
+      for (let j = last; j >= i + 3; j--) {
+        const u = tiles[j];
+        if (!free(u) && j !== last) continue;
+        const dist = Math.hypot(u.cx - dock[0], u.cz - dock[1]);
+        if (dist >= 4 && dist <= 11) {
+          options.push({ i, j, d, dock });
+          break;
+        }
+      }
+    }
+  }
+  if (!options.length) return null;
+  // The biggest shortcut on offer.
+  const most = Math.max(...options.map((o) => o.j - o.i));
+  const { i, j, d, dock } = r.pick(options.filter((o) => o.j - o.i === most));
+  const t = tiles[i],
+    u = tiles[j];
+  t.feature = "blimp";
+  u.landing = true;
+  const c = r.range(-0.9, 0.9);
+  const ramp = { ...BLIMP.ramp, half: DOOR_W / 2 };
+  t.plank = { ...ramp, dir: d, end: HALF - WALL_R, c };
+  let drop = [u.cx, u.cz];
+  if (j === last) {
+    const away = [u.cx - cup.x, u.cz - cup.z],
+      l = Math.hypot(...away) || 1;
+    drop = [u.cx + (away[0] / l) * 0.6, u.cz + (away[1] / l) * 0.6];
+  }
+  const cr = right(d);
+  // Where the gondola waits: just beyond the ramp's mouth.
+  const at = [dock[0] + cr[0] * c, dock[1] + cr[1] * c];
+  const dist = Math.hypot(drop[0] - at[0], drop[1] - at[1]);
+  const fly = Math.round((dist / BLIMP.speed) * 120);
+  return {
+    tile: i,
+    to: j,
+    dir: d,
+    c,
+    ramp,
+    from: { x: at[0], z: at[1], y: t.level * STEP_H + ramp.rise },
+    drop: { x: drop[0], z: drop[1], y: u.level * STEP_H },
+    // On the far side, a nudge toward the lane's way on.
+    push: u.outDir || u.inDir,
+    fly,
+    period: BLIMP.wait + BLIMP.stay + 2 * fly,
+    phase: r.int(0, BLIMP.wait + BLIMP.stay + 2 * fly - 1),
+    flap: { tile: i, dir: t.outDir },
+  };
+}
+
+function makeStructure(r, tiles, i) {
+  const t = tiles[i];
+  const dir = t.inDir,
+    cross = right(dir);
+  const kind = r.pick(["windmill", "windmill", "house", "barn", "ship"]);
+  if (kind === "ship") {
+    t.plank = { ...PLANK, dir, end: STRUCT_FRONT, c: 0, half: DOOR_W / 2 };
+    return {
+      kind,
+      tile: i,
+      x: t.cx,
+      z: t.cz,
+      dir,
+      cross,
+      doors: [
+        {
+          c: 0,
+          exit: { kind: "cannons", cannons: CANNONS, ticks: r.int(70, 110) },
+        },
+      ],
+    };
+  }
+  const doors = r.pick(KINDS[kind].doors);
+  const n = doors.length;
+  // Onwards or back, door by door; never all back.
+  const onward = doors.map(() => n === 1 || r.chance(0.55));
+  if (!onward.some(Boolean)) onward[r.int(0, n - 1)] = true;
+  // The back wall's exits are the same slots, shuffled, so a door is not
+  // simply a hole straight through.
+  const slots = [...doors];
+  for (let k = slots.length - 1; k > 0; k--) {
+    const j = r.int(0, k);
+    [slots[k], slots[j]] = [slots[j], slots[k]];
+  }
+  let pipes = 0;
+  const exits = doors.map((c, k) => {
+    if (onward[k]) return { kind: "onward", c: slots[k], ticks: r.int(45, 85) };
+    return {
+      kind: "pipe",
+      ...pipeOutlet(r, tiles, i, pipes++),
+      ticks: r.int(90, 140),
+    };
+  });
+  const st = {
+    kind,
+    tile: i,
+    x: t.cx,
+    z: t.cz,
+    dir,
+    cross,
+    doors: doors.map((c, k) => ({ c, exit: exits[k] })),
+  };
+  if (kind === "windmill")
+    st.blades = {
+      w: r.range(0.7, 1.3) * (r.chance(0.5) ? 1 : -1),
+      phase: r.range(0, Math.PI * 2),
+    };
+  return st;
+}
+
+// Where a back-you-go pipe comes out: in a side rail of the nearest earlier
+// tile with nothing else on it (the tee's, failing that), pointing back down
+// the lane and across it.
+function pipeOutlet(r, tiles, i, nth) {
+  let j = 0;
+  for (let k = i - 1; k >= 0; k--) {
+    const u = tiles[k];
+    if (!u.feature && !u.bridge) {
+      j = k;
+      break;
+    }
+  }
+  const u = tiles[j];
+  const fwd = u.outDir,
+    cr = right(fwd);
+  const side = (nth % 2 ? -1 : 1) * (r.chance(0.5) ? 1 : -1);
+  const along = j === 0 ? 0.6 : r.range(-0.8, 0.8);
+  const off = LANE_HALF - BALL_R - 0.05;
+  const back = u.inDir ? [-u.inDir[0], -u.inDir[1]] : [-fwd[0], -fwd[1]];
+  let dx = back[0] * 0.75 - cr[0] * side * 0.66,
+    dz = back[1] * 0.75 - cr[1] * side * 0.66;
+  const l = Math.hypot(dx, dz);
+  dx /= l;
+  dz /= l;
+  return {
+    tileOut: j,
+    x: u.cx + fwd[0] * along + cr[0] * side * off,
+    z: u.cz + fwd[1] * along + cr[1] * side * off,
+    dx,
+    dz,
+    side,
+  };
+}
+
+// A structure's walls, as capsules: the door wall broken by its doors, and
+// the back wall whole (the ball only ever comes out of it).
+function structureFaces(st) {
+  const P = (along, c) => [
+    st.x + st.dir[0] * along + st.cross[0] * c,
+    st.z + st.dir[1] * along + st.cross[1] * c,
+  ];
+  const seg = (along, c0, c1) => {
+    const [ax, az] = P(along, c0),
+      [bx, bz] = P(along, c1);
+    return { ax, az, bx, bz, r: FACE_R };
+  };
+  const out = [];
+  let c = -HALF;
+  for (const d of [...st.doors].sort((a, b) => a.c - b.c)) {
+    out.push(seg(STRUCT_FRONT, c, d.c - DOOR_W / 2));
+    c = d.c + DOOR_W / 2;
+  }
+  out.push(seg(STRUCT_FRONT, c, HALF));
+  out.push(seg(STRUCT_BACK, -HALF, HALF));
+  return out;
+}
+
+// A bridge tile's funnels: from each tile edge's rails in to the deck's
+// ends. The deck itself has none: its ropes keep nothing in.
+function bridgeRails(t, i) {
+  const b = t.bridge,
+    dir = t.inDir,
+    cr = right(dir);
+  const P = (along, c) => [
+    t.cx + dir[0] * along + cr[0] * c,
+    t.cz + dir[1] * along + cr[1] * c,
+  ];
+  const w = (a0, c0, a1, c1) => {
+    const [ax, az] = P(a0, c0),
+      [bx, bz] = P(a1, c1);
+    return { ax, az, bx, bz, r: WALL_R, tile: i, deck: true };
+  };
+  const inner = b.half + WALL_R;
+  const out = [];
+  for (const s of [-1, 1]) {
+    out.push(w(-HALF + 0.35, s * HALF, -b.span, s * inner));
+    out.push(w(b.span, s * inner, HALF - 0.35, s * HALF));
+  }
+  return out;
 }
 
 // The rails: a capsule along every tile edge the lane does not cross.
@@ -324,6 +641,29 @@ function railsOf(tiles) {
       const s = right(d);
       const mx = t.cx + d[0] * HALF,
         mz = t.cz + d[1] * HALF;
+      if (
+        t.bridge &&
+        !same(d, t.bridge.dir) &&
+        !same(d, [-t.bridge.dir[0], -t.bridge.dir[1]])
+      ) {
+        // Beside a bridge the rails stop at the gap: one piece on each
+        // platform. s runs along the lane here, one way or the other.
+        const k = s[0] * t.bridge.dir[0] + s[1] * t.bridge.dir[1];
+        for (const [a0, a1] of [
+          [-HALF, -t.bridge.span],
+          [t.bridge.span, HALF],
+        ])
+          walls.push({
+            ax: mx + s[0] * a0 * k,
+            az: mz + s[1] * a0 * k,
+            bx: mx + s[0] * a1 * k,
+            bz: mz + s[1] * a1 * k,
+            r: WALL_R,
+            tile: i,
+            part: true,
+          });
+        continue;
+      }
       walls.push({
         ax: mx - s[0] * HALF,
         az: mz - s[1] * HALF,
@@ -379,28 +719,142 @@ export function tileAt(hole, x, z) {
   return i === undefined ? null : hole.tiles[i];
 }
 
-// How far along a ramp (x, z) is, 0 at its foot … 1 at its head. Unclamped.
-function rampT(t, x, z) {
-  const [dx, dz] = t.ramp.dir;
-  return ((x - t.cx) * dx + (z - t.cz) * dz) / TILE + 0.5;
+// The felt's height at (x, z) on tile t: flat, up a ramp, or over a
+// bridge's arch. scene.js uses it for a point on a tile's own edge, where
+// tileAt could pick the neighbour.
+export function feltOf(t, x, z) {
+  if (t.ramp) {
+    const [dx, dz] = t.ramp.dir;
+    const k = Math.max(
+      0,
+      Math.min(1, ((x - t.cx) * dx + (z - t.cz) * dz) / TILE + 0.5),
+    );
+    return (t.ramp.from + (t.ramp.to - t.ramp.from) * k) * STEP_H;
+  }
+  if (t.plank) {
+    const u = plankAt(t, x, z);
+    return t.level * STEP_H + (u === null ? 0 : u * t.plank.rise);
+  }
+  if (t.bridge) {
+    const b = t.bridge;
+    const a = (x - t.cx) * b.dir[0] + (z - t.cz) * b.dir[1];
+    if (a <= -b.span) return b.from * STEP_H;
+    if (a >= b.span) return b.to * STEP_H;
+    const u = (a + b.span) / (2 * b.span);
+    const arch =
+      b.from === b.to ? (b.hump * (1 - Math.cos(2 * Math.PI * u))) / 2 : 0;
+    return (b.from + (b.to - b.from) * u) * STEP_H + arch;
+  }
+  return t.level * STEP_H;
 }
 
 // The felt's height at (x, z).
 export function heightAt(hole, x, z) {
   const t = tileAt(hole, x, z);
-  if (!t) return 0;
-  if (!t.ramp) return t.level * STEP_H;
-  const k = Math.max(0, Math.min(1, rampT(t, x, z)));
-  return (t.ramp.from + (t.ramp.to - t.ramp.from) * k) * STEP_H;
+  return t ? feltOf(t, x, z) : 0;
 }
 
 // Which way, and how steeply, the felt falls at (x, z): [ax, az] is the
 // downhill acceleration per unit of gravity (zero on the flat).
 export function slopeAt(hole, x, z) {
   const t = tileAt(hole, x, z);
-  if (!t || !t.ramp) return [0, 0];
-  const rise = (t.ramp.to - t.ramp.from) * (STEP_H / TILE);
-  return [-t.ramp.dir[0] * rise, -t.ramp.dir[1] * rise];
+  if (!t) return [0, 0];
+  if (t.ramp) {
+    const rise = (t.ramp.to - t.ramp.from) * (STEP_H / TILE);
+    return [-t.ramp.dir[0] * rise, -t.ramp.dir[1] * rise];
+  }
+  if (t.plank) {
+    if (plankAt(t, x, z) === null) return [0, 0];
+    const k = t.plank.rise / t.plank.len;
+    return [-t.plank.dir[0] * k, -t.plank.dir[1] * k];
+  }
+  if (t.bridge) {
+    const b = t.bridge;
+    const a = (x - t.cx) * b.dir[0] + (z - t.cz) * b.dir[1];
+    if (Math.abs(a) >= b.span) return [0, 0];
+    const u = (a + b.span) / (2 * b.span);
+    let dh = ((b.to - b.from) * STEP_H) / (2 * b.span);
+    if (b.from === b.to)
+      dh = ((b.hump * Math.PI) / (2 * b.span)) * Math.sin(2 * Math.PI * u);
+    return [-b.dir[0] * dh, -b.dir[1] * dh];
+  }
+  return [0, 0];
+}
+
+// How far up a gangplank or the blimp's ramp (x, z) is, 0 at its foot … 1 at the hatch,
+// or null off it.
+function plankAt(t, x, z) {
+  const p = t.plank;
+  const rx = x - t.cx,
+    rz = z - t.cz;
+  const a = rx * p.dir[0] + rz * p.dir[1];
+  const c = rx * -p.dir[1] + rz * p.dir[0];
+  if (Math.abs(c) > DOOR_W / 2 || a < STRUCT_FRONT - p.len || a > STRUCT_FRONT)
+    return null;
+  return (a - (STRUCT_FRONT - p.len)) / p.len;
+}
+
+// Has a ball at (x, z) rolled off a bridge's deck?
+export function offBridge(hole, x, z) {
+  const t = tileAt(hole, x, z);
+  if (!t || !t.bridge) return false;
+  const b = t.bridge;
+  const rx = x - t.cx,
+    rz = z - t.cz;
+  const a = rx * b.dir[0] + rz * b.dir[1];
+  const c = rx * -b.dir[1] + rz * b.dir[0];
+  return Math.abs(a) < b.span && Math.abs(c) > b.half;
+}
+
+// Where the blimp is in its timetable at tick k: "dock" (waiting at the
+// ramp), "out" (flying to the far side), "stay" or "back"; how far through
+// that stretch (0…1); and where its gondola floor is.
+export function blimpAt(b, k) {
+  const W = BLIMP.wait,
+    S = BLIMP.stay,
+    F = b.fly;
+  let p = (b.phase + k) % b.period;
+  if (p < 0) p += b.period;
+  let leg, u;
+  if (p < W) ((leg = "dock"), (u = p / W));
+  else if (p < W + F) ((leg = "out"), (u = (p - W) / F));
+  else if (p < W + F + S) ((leg = "stay"), (u = (p - W - F) / S));
+  else ((leg = "back"), (u = (p - W - F - S) / F));
+  const f =
+    leg === "dock"
+      ? 0
+      : leg === "stay"
+        ? 1
+        : leg === "out"
+          ? ease(u)
+          : 1 - ease(u);
+  const y0 = b.from.y,
+    y1 = b.drop.y + BLIMP.low;
+  const lift =
+    leg === "out" || leg === "back" ? Math.sin(Math.PI * f) * BLIMP.high : 0;
+  return {
+    leg,
+    u,
+    x: b.from.x + (b.drop.x - b.from.x) * f,
+    z: b.from.z + (b.drop.z - b.from.z) * f,
+    y: y0 + (y1 - y0) * f + lift,
+    f,
+    // Ticks until it next reaches the far side, from a moment at the dock.
+    toFar: leg === "dock" ? W - p + F : 0,
+  };
+}
+const ease = (u) => u * u * (3 - 2 * u);
+
+// A windmill's sails at tick k, and whether one is down across its middle
+// door: four sails, so one is down for 0.64 rad in every quarter turn.
+export function sailAngle(bl, k, dt) {
+  return bl.phase + bl.w * k * dt;
+}
+export function sailDown(bl, k, dt) {
+  const q = Math.PI / 2;
+  let a = sailAngle(bl, k, dt) % q;
+  if (a < 0) a += q;
+  return a < 0.32 || a > q - 0.32;
 }
 
 // Where a moving obstacle is at tick `k` of the hole's clock.

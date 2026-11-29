@@ -35,7 +35,19 @@ import {
   COLORS,
   DT,
 } from "./constants.js";
-import { heightAt, spinnerAngle, gateOffset } from "./course.js";
+import {
+  heightAt,
+  feltOf,
+  spinnerAngle,
+  gateOffset,
+  sailAngle,
+  DOOR_W,
+  STRUCT_FRONT,
+  STRUCT_BACK,
+  LANE_HALF,
+  PLANK,
+  blimpAt,
+} from "./course.js";
 
 const BASE_Y = -1.6; // how far below level 0 a tile's sides reach
 const RAIL_FOOT = 0.18; // how far a rail reaches below the felt it guards
@@ -95,6 +107,55 @@ export function makeScene(renderer) {
       opacity: 0.9,
     }),
     trunk: new THREE.MeshLambertMaterial({ color: 0x6b4a2b }),
+    plank: new THREE.MeshLambertMaterial({ color: 0x8a5a33 }),
+    post: new THREE.MeshLambertMaterial({ color: 0xb07a45 }),
+    rope: new THREE.MeshLambertMaterial({ color: 0xf2efe6 }),
+    steel: new THREE.MeshLambertMaterial({ color: 0xb9c0c8 }),
+    door: new THREE.MeshBasicMaterial({ color: 0x15110d }),
+    plaster: new THREE.MeshLambertMaterial({ color: 0xf1e4c6 }),
+    roof: new THREE.MeshLambertMaterial({ color: 0xb5523b, flatShading: true }),
+    barn: new THREE.MeshLambertMaterial({ color: 0xb3261e }),
+    barnRoof: new THREE.MeshLambertMaterial({
+      color: 0x4b4b52,
+      flatShading: true,
+    }),
+    trim: new THREE.MeshLambertMaterial({ color: 0xffffff }),
+    glass: new THREE.MeshLambertMaterial({ color: 0x9fd3f0 }),
+    stone: new THREE.MeshLambertMaterial({
+      color: 0x9b9284,
+      flatShading: true,
+    }),
+    tower: new THREE.MeshLambertMaterial({
+      color: 0xeee6d2,
+      flatShading: true,
+    }),
+    sail: new THREE.MeshLambertMaterial({ color: 0xf7f3ea }),
+    pipe: new THREE.MeshLambertMaterial({ color: 0x5f8f3a }),
+    hull: new THREE.MeshLambertMaterial({ color: 0x6b3f1f, flatShading: true }),
+    hullDark: new THREE.MeshLambertMaterial({ color: 0x3e2410 }),
+    gold: new THREE.MeshLambertMaterial({ color: 0xe0b23c }),
+    iron: new THREE.MeshLambertMaterial({ color: 0x222428 }),
+    canvas: new THREE.MeshLambertMaterial({
+      color: 0xf4ecd8,
+      side: THREE.DoubleSide,
+    }),
+    jolly: new THREE.MeshLambertMaterial({
+      color: 0x111111,
+      side: THREE.DoubleSide,
+    }),
+    envelope: new THREE.MeshLambertMaterial({
+      color: 0xc9cbe6,
+      flatShading: true,
+    }),
+    band: new THREE.MeshLambertMaterial({ color: COLORS.brand }),
+    pond: new THREE.MeshLambertMaterial({ color: 0x2f8fd0 }),
+    arrow: new THREE.MeshBasicMaterial({ color: 0xffd23f }),
+    barrier: new THREE.MeshLambertMaterial({ color: 0xff5a4e }),
+    smoke: new THREE.MeshLambertMaterial({
+      color: 0xdedede,
+      transparent: true,
+      opacity: 0.8,
+    }),
     leaf: new THREE.MeshLambertMaterial({ color: 0x2e8b3a, flatShading: true }),
     leaf2: new THREE.MeshLambertMaterial({
       color: 0x3fa34d,
@@ -109,17 +170,26 @@ export function makeScene(renderer) {
   };
 
   let group = null;
-  let live = { spinners: [], gates: [], flag: null };
+  let live = { spinners: [], gates: [], flag: null, sails: [], blimp: null };
 
   function build(hole) {
     if (group) {
+      if (group.userData.extra) scene.remove(group.userData.extra);
       scene.remove(group);
       group.traverse((o) => o.geometry && o.geometry.dispose());
     }
     group = new THREE.Group();
-    live = { spinners: [], gates: [], flag: null };
+    live = { spinners: [], gates: [], flag: null, sails: [], blimp: null };
 
-    hole.tiles.forEach((t, i) => group.add(tileMesh(hole, t, i)));
+    hole.tiles.forEach((t, i) =>
+      group.add(t.bridge ? bridgeMesh(t) : tileMesh(hole, t, i)),
+    );
+    if (hole.blimp) blimpParts(hole, hole.blimp);
+    for (const st of hole.structures || []) {
+      group.add(structureMesh(hole, st));
+      for (const d of st.doors)
+        if (d.exit.kind === "pipe") group.add(pipeMesh(hole, d.exit));
+    }
     for (const w of hole.walls) group.add(railMesh(hole, w));
 
     // The tee mat.
@@ -227,14 +297,640 @@ export function makeScene(renderer) {
     return m;
   }
 
-  function feltAt(t, x, z) {
-    if (!t.ramp) return t.level * STEP_H;
-    const [dx, dz] = t.ramp.dir;
-    const k = Math.max(
-      0,
-      Math.min(1, ((x - t.cx) * dx + (z - t.cz) * dz) / TILE + 0.5),
+  const feltAt = feltOf;
+
+  // A group placed at (x, z) on the felt and turned so its local +x runs
+  // along `dir` and local +z across the lane to the right.
+  function laneFrame(x, y, z, dir) {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    g.rotation.y = -Math.atan2(dir[1], dir[0]);
+    return g;
+  }
+  const box = (w, h, d, mat, x, y, z) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    return m;
+  };
+  // A roof: a profile in (along, up), run across the whole width.
+  function roof(points, width, mat) {
+    const shape = new THREE.Shape(
+      points.map(([a, b]) => new THREE.Vector2(a, b)),
     );
-    return (t.ramp.from + (t.ramp.to - t.ramp.from) * k) * STEP_H;
+    const g = new THREE.ExtrudeGeometry(shape, {
+      depth: width,
+      bevelEnabled: false,
+    });
+    g.translate(0, 0, -width / 2);
+    const m = new THREE.Mesh(g, mat);
+    m.castShadow = true;
+    return m;
+  }
+
+  // ── Structures ─────────────────────────────────────────────────────────────
+  // Built in the lane's frame: the door wall faces the tee at x = STRUCT_FRONT,
+  // the back wall at STRUCT_BACK, rail to rail across z.
+  function structureMesh(hole, st) {
+    const t = hole.tiles[st.tile];
+    const g = laneFrame(st.x, t.level * STEP_H, st.z, st.dir);
+    const W = LANE_HALF * 2,
+      D = STRUCT_BACK - STRUCT_FRONT;
+    const holes = (x, list, h) => {
+      for (const c of list) g.add(box(0.03, h, DOOR_W, mats.door, x, h / 2, c));
+    };
+    const onward = st.doors
+      .filter((d) => d.exit.kind === "onward")
+      .map((d) => d.exit.c);
+    const fx = STRUCT_FRONT - 0.016,
+      bx = STRUCT_BACK + 0.016;
+    if (st.kind === "house") {
+      g.add(box(D, 1.3, W, mats.plaster, 0, 0.65, 0));
+      const r = roof(
+        [
+          [-1.05, 0],
+          [1.05, 0],
+          [0, 0.95],
+        ],
+        W + 0.3,
+        mats.roof,
+      );
+      r.position.y = 1.3;
+      g.add(r);
+      g.add(box(0.3, 0.6, 0.3, mats.stone, 0.3, 2.0, W * 0.3));
+      holes(
+        fx,
+        st.doors.map((d) => d.c),
+        0.58,
+      );
+      holes(bx, onward, 0.58);
+      for (const c of [-1.55, 0, 1.55])
+        if (st.doors.every((d) => Math.abs(d.c - c) > 0.6))
+          g.add(box(0.03, 0.34, 0.4, mats.glass, fx, 0.92, c));
+      for (const d of st.doors)
+        g.add(
+          box(
+            0.03,
+            0.3,
+            0.36,
+            mats.glass,
+            fx,
+            1.0,
+            d.c * 0.5 + (d.c ? 0 : 0.8),
+          ),
+        );
+    } else if (st.kind === "barn") {
+      g.add(box(D, 1.6, W, mats.barn, 0, 0.8, 0));
+      const r = roof(
+        [
+          [-1.0, 0],
+          [1.0, 0],
+          [0.72, 0.55],
+          [0, 0.95],
+          [-0.72, 0.55],
+        ],
+        W + 0.3,
+        mats.barnRoof,
+      );
+      r.position.y = 1.6;
+      g.add(r);
+      holes(
+        fx,
+        st.doors.map((d) => d.c),
+        0.62,
+      );
+      holes(bx, onward, 0.62);
+      // White trim round every door, and a hayloft door with its X.
+      for (const d of st.doors) {
+        g.add(box(0.05, 0.06, DOOR_W + 0.12, mats.trim, fx - 0.01, 0.65, d.c));
+        g.add(
+          box(
+            0.05,
+            0.68,
+            0.06,
+            mats.trim,
+            fx - 0.01,
+            0.34,
+            d.c - DOOR_W / 2 - 0.03,
+          ),
+        );
+        g.add(
+          box(
+            0.05,
+            0.68,
+            0.06,
+            mats.trim,
+            fx - 0.01,
+            0.34,
+            d.c + DOOR_W / 2 + 0.03,
+          ),
+        );
+      }
+      g.add(box(0.04, 0.5, 0.6, mats.door, fx, 1.25, 0));
+      for (const s of [-1, 1]) {
+        const x = box(0.05, 0.7, 0.05, mats.trim, fx - 0.02, 1.25, 0);
+        x.rotation.x = s * 0.88;
+        g.add(x);
+      }
+    } else if (st.kind === "ship") {
+      shipParts(g, D, W, fx, bx);
+    } else {
+      // A windmill: a stone wall rail to rail, the tower on it, and four
+      // sails turning in front of the middle door.
+      g.add(box(D, 0.75, W, mats.stone, 0, 0.375, 0));
+      const tower = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.72, 0.98, 2.3, 8),
+        mats.tower,
+      );
+      tower.position.set(0.1, 0.75 + 1.15, 0);
+      tower.castShadow = true;
+      const cap = new THREE.Mesh(
+        new THREE.ConeGeometry(0.86, 0.85, 8),
+        mats.roof,
+      );
+      cap.position.set(0.1, 0.75 + 2.3 + 0.42, 0);
+      cap.castShadow = true;
+      g.add(tower, cap);
+      holes(
+        fx,
+        st.doors.map((d) => d.c),
+        0.5,
+      );
+      holes(bx, onward, 0.5);
+      const hub = new THREE.Group();
+      hub.position.set(STRUCT_FRONT - 0.14, 2.15, 0);
+      const boss = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.12, 0.12, 0.2, 10),
+        mats.hub,
+      );
+      boss.rotation.z = Math.PI / 2;
+      hub.add(boss);
+      for (let k = 0; k < 4; k++) {
+        const arm = new THREE.Group();
+        arm.rotation.x = (k * Math.PI) / 2;
+        const sail = box(0.04, 1.6, 0.36, mats.sail, 0, -1.1, 0.12);
+        const spar = box(0.06, 1.95, 0.06, mats.post, 0, -0.98, 0);
+        const tip = box(0.05, 0.18, 0.37, mats.spinner, 0, -1.84, 0.12);
+        arm.add(spar, sail, tip);
+        hub.add(arm);
+      }
+      g.add(hub);
+      live.sails.push({ st, hub });
+    }
+    return g;
+  }
+
+  // A pirate ship lying across the lane: hull rail to rail with its bow to
+  // one side, a gangplank up to the hatch, cannons along both broadsides, a
+  // mast with two sails and the black flag.
+  function shipParts(g, D, W, fx, bx) {
+    const hull = roof(
+      [
+        [-D / 2, 0.12],
+        [D / 2, 0.12],
+        [D / 2 + 0.08, 0.95],
+        [-D / 2 - 0.08, 0.95],
+      ],
+      W - 0.5,
+      mats.hull,
+    );
+    hull.position.z = -0.25;
+    g.add(hull);
+    g.add(box(D - 0.1, 0.14, W, mats.hullDark, 0, 0.07, 0));
+    // The bow: a wedge out to the right-hand rail.
+    const bow = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0, D / 2 + 0.08, 0.83, 4, 1),
+      mats.hull,
+    );
+    bow.scale.set(1, 1, 0.6);
+    bow.rotation.set(0, Math.PI / 4, Math.PI / 2);
+    bow.position.set(0, 0.54, W / 2 - 0.26);
+    g.add(bow);
+    // Stern castle, deck rail and the gold stripe.
+    g.add(box(D + 0.12, 0.5, 0.9, mats.hull, 0, 1.2, -W / 2 + 0.5));
+    g.add(box(D + 0.2, 0.06, W - 0.4, mats.gold, 0, 0.7, -0.15));
+    for (const x of [-D / 2 - 0.05, D / 2 + 0.05])
+      g.add(box(0.06, 0.18, W - 0.6, mats.hullDark, x, 1.04, -0.1));
+    // The hatch and its gangplank.
+    g.add(box(0.03, 0.5, DOOR_W, mats.door, fx, PLANK.rise + 0.25, 0));
+    const plank = box(
+      Math.hypot(PLANK.len, PLANK.rise),
+      0.05,
+      DOOR_W,
+      mats.plank,
+      0,
+      0,
+      0,
+    );
+    plank.position.set(STRUCT_FRONT - PLANK.len / 2, PLANK.rise / 2 + 0.02, 0);
+    plank.rotation.z = Math.atan2(PLANK.rise, PLANK.len);
+    g.add(plank);
+    for (let k = 1; k < 5; k++)
+      g.add(
+        box(
+          0.04,
+          0.03,
+          DOOR_W,
+          mats.hullDark,
+          STRUCT_FRONT - PLANK.len * (k / 5),
+          PLANK.rise * (1 - k / 5) + 0.06,
+          0,
+        ),
+      );
+    // Cannons: three on the far side, two on the near.
+    for (const [x, c, s] of [
+      [bx, -1.2, 1],
+      [bx, 0, 1],
+      [bx, 1.2, 1],
+      [fx, -1.3, -1],
+      [fx, 1.3, -1],
+    ]) {
+      g.add(box(0.03, 0.42, 0.42, mats.hullDark, x, 0.35, c));
+      const gun = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.14, 0.5, 10),
+        mats.iron,
+      );
+      gun.rotation.z = Math.PI / 2;
+      gun.position.set(x + s * 0.18, 0.36, c);
+      gun.castShadow = true;
+      const mouth = new THREE.Mesh(
+        new THREE.CircleGeometry(0.08, 10),
+        mats.door,
+      );
+      mouth.rotation.y = (s * Math.PI) / 2;
+      mouth.position.set(x + s * 0.435, 0.36, c);
+      g.add(gun, mouth);
+    }
+    // Mast, sails, flag.
+    const mast = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.06, 0.08, 3.1, 8),
+      mats.post,
+    );
+    mast.position.set(0.1, 0.95 + 1.55, 0.1);
+    mast.castShadow = true;
+    g.add(mast);
+    for (const [y, w, h] of [
+      [1.75, 2.2, 0.9],
+      [2.85, 1.6, 0.7],
+    ]) {
+      const sail = new THREE.Mesh(
+        new THREE.PlaneGeometry(w, h, 6, 1),
+        mats.canvas,
+      );
+      const pos = sail.geometry.attributes.position;
+      for (let v = 0; v < pos.count; v++) {
+        const z = pos.getX(v);
+        pos.setZ(v, 0.18 * Math.cos((z / w) * Math.PI));
+      }
+      sail.geometry.computeVertexNormals();
+      sail.rotation.y = Math.PI / 2;
+      sail.position.set(0.18, 0.95 + y - 0.95, 0.1);
+      sail.castShadow = true;
+      g.add(sail);
+    }
+    const flag = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.55, 0.36),
+      mats.jolly,
+    );
+    flag.rotation.y = Math.PI / 2;
+    flag.position.set(0.1, 0.95 + 3.0, 0.38);
+    const skull = new THREE.Mesh(new THREE.CircleGeometry(0.07, 10), mats.trim);
+    skull.rotation.y = Math.PI / 2;
+    skull.position.set(0.09, 0.95 + 3.02, 0.38);
+    g.add(flag, skull);
+  }
+
+  // Cannon smoke: a few puffs that swell and fade.
+  const puffs = [];
+  const puffGeo = new THREE.SphereGeometry(0.2, 8, 6);
+  function puff(x, y, z, dx, dz) {
+    for (let i = 0; i < 6; i++) {
+      const m = new THREE.Mesh(puffGeo, mats.smoke.clone());
+      m.position.set(x - dx * 0.2, y + 0.1, z - dz * 0.2);
+      m.userData = {
+        v: [
+          dx * (0.6 + i * 0.25) + (i % 2 ? 0.2 : -0.2) * dz,
+          0.5 + i * 0.12,
+          dz * (0.6 + i * 0.25) - (i % 2 ? 0.2 : -0.2) * dx,
+        ],
+        life: 0,
+      };
+      scene.add(m);
+      puffs.push(m);
+    }
+  }
+  function puffTick(dt) {
+    for (let i = puffs.length - 1; i >= 0; i--) {
+      const m = puffs[i],
+        u = m.userData;
+      u.life += dt;
+      m.position.x += u.v[0] * dt;
+      m.position.y += u.v[1] * dt;
+      m.position.z += u.v[2] * dt;
+      m.scale.setScalar(1 + u.life * 3);
+      m.material.opacity = Math.max(0, 0.8 - u.life * 1.1);
+      if (u.life > 0.75) {
+        scene.remove(m);
+        m.material.dispose();
+        puffs.splice(i, 1);
+      }
+    }
+  }
+
+  // ── The blimp ──────────────────────────────────────────────────────────────
+  // The ramp up to the rail, the dock beyond it, a pond under the route, the
+  // one-way flap, and the blimp itself (animated by the timetable).
+  function blimpParts(hole, b) {
+    const t = hole.tiles[b.tile];
+    const y0 = t.level * STEP_H;
+    const g = laneFrame(t.cx, y0, t.cz, b.dir);
+    const p = t.plank;
+    const ramp = box(
+      Math.hypot(p.len, p.rise),
+      0.05,
+      p.half * 2,
+      mats.steel,
+      0,
+      0,
+      0,
+    );
+    ramp.position.set(p.end - p.len / 2, p.rise / 2 + 0.02, p.c);
+    ramp.rotation.z = Math.atan2(p.rise, p.len);
+    g.add(ramp);
+    for (let k = 1; k < 5; k++)
+      g.add(
+        box(
+          0.03,
+          0.02,
+          p.half * 2,
+          mats.hullDark,
+          p.end - p.len * (k / 5),
+          p.rise * (1 - k / 5) + 0.055,
+          p.c,
+        ),
+      );
+    // The dock: a little pier beyond the rail, level with the ramp's top.
+    g.add(box(1.1, 0.08, 1.2, mats.plank, TILE / 2 + 0.55, p.rise - 0.04, p.c));
+    for (const [x, z] of [
+      [TILE / 2 + 1.0, p.c - 0.5],
+      [TILE / 2 + 1.0, p.c + 0.5],
+    ])
+      g.add(
+        box(0.1, p.rise - BASE_Y, 0.1, mats.post, x, (p.rise + BASE_Y) / 2, z),
+      );
+    // The barrier across the mouth: up while the blimp is away.
+    const bar = box(
+      0.08,
+      0.08,
+      p.half * 2 + 0.1,
+      mats.barrier,
+      TILE / 2,
+      p.rise + 0.2,
+      p.c,
+    );
+    g.add(bar);
+    group.add(g);
+
+    // The one-way flap out of this tile: a hinged board and arrows.
+    const f = b.flap.dir;
+    const fg = laneFrame(t.cx, feltOf(t, t.cx, t.cz), t.cz, f);
+    const flap = box(
+      0.04,
+      0.3,
+      LANE_HALF * 2,
+      mats.barrier,
+      TILE / 2 - 0.05,
+      0.16,
+      0,
+    );
+    flap.rotation.z = -0.5;
+    fg.add(flap);
+    for (const z of [-1.0, 0, 1.0]) {
+      const s = new THREE.Shape();
+      s.moveTo(0, 0.18);
+      s.lineTo(0.3, 0);
+      s.lineTo(0, -0.18);
+      s.lineTo(0.08, 0);
+      s.closePath();
+      const a = new THREE.Mesh(new THREE.ShapeGeometry(s), mats.arrow);
+      a.rotation.x = -Math.PI / 2;
+      a.position.set(TILE / 2 - 0.7, 0.012, z);
+      fg.add(a);
+    }
+    group.add(fg);
+
+    // A pond under the route, the hazard the blimp flies you over.
+    const mx = (b.from.x + b.drop.x) / 2,
+      mz = (b.from.z + b.drop.z) / 2;
+    const len = Math.hypot(b.drop.x - b.from.x, b.drop.z - b.from.z);
+    const pond = new THREE.Mesh(new THREE.CircleGeometry(1, 40), mats.pond);
+    pond.rotation.x = -Math.PI / 2;
+    pond.scale.set(len / 2 + 1.6, 2.4, 1);
+    const pg = new THREE.Group();
+    pg.position.set(mx, BASE_Y + 0.02, mz);
+    pg.rotation.y = -Math.atan2(b.drop.z - b.from.z, b.drop.x - b.from.x);
+    pg.add(pond);
+    pond.receiveShadow = true;
+    group.add(pg);
+
+    // The blimp: an envelope with fins and a band, and a gondola below.
+    const bl = new THREE.Group();
+    const env = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 18, 12),
+      mats.envelope,
+    );
+    env.scale.set(1.9, 0.75, 0.75);
+    env.position.y = 1.35;
+    env.castShadow = true;
+    const band = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.77, 0.77, 0.22, 18, 1, true),
+      mats.band,
+    );
+    band.rotation.z = Math.PI / 2;
+    band.position.set(0.1, 1.35, 0);
+    bl.add(env, band);
+    for (const [rx, ry] of [
+      [0, 0],
+      [Math.PI / 2, 0],
+    ]) {
+      const fin = new THREE.Mesh(
+        new THREE.BoxGeometry(0.55, 0.9, 0.04),
+        mats.band,
+      );
+      fin.position.set(-1.65, 1.35, 0);
+      fin.rotation.set(rx, ry, 0);
+      fin.castShadow = true;
+      bl.add(fin);
+    }
+    bl.add(box(0.9, 0.3, 0.55, mats.plank, 0, 0.15, 0));
+    bl.add(box(0.92, 0.04, 0.57, mats.hullDark, 0, 0.3, 0));
+    for (const z of [-0.22, 0.22])
+      bl.add(box(0.03, 0.75, 0.03, mats.rope, 0, 0.62, z));
+    bl.rotation.y = -Math.atan2(b.drop.z - b.from.z, b.drop.x - b.from.x);
+    scene.add(bl);
+    group.userData.extra = bl;
+    live.blimp = { b, mesh: bl, bar };
+  }
+
+  // A drain pipe in a rail, where a back-you-go door comes out.
+  function pipeMesh(hole, ex) {
+    const t = hole.tiles[ex.tileOut];
+    const y = feltOf(t, ex.x, ex.z) + 0.2;
+    const g = new THREE.Group();
+    g.position.set(ex.x - ex.dx * 0.3, y, ex.z - ex.dz * 0.3);
+    g.rotation.y = -Math.atan2(ex.dz, ex.dx);
+    const tube = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.22, 0.6, 14, 1, true),
+      mats.pipe,
+    );
+    tube.rotation.z = Math.PI / 2;
+    tube.material.side = THREE.DoubleSide;
+    tube.castShadow = true;
+    const rim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.22, 0.04, 6, 16),
+      mats.pipe,
+    );
+    rim.rotation.y = Math.PI / 2;
+    rim.position.x = 0.3;
+    const dark = new THREE.Mesh(new THREE.CircleGeometry(0.2, 14), mats.door);
+    dark.rotation.y = Math.PI / 2;
+    dark.position.x = 0.05;
+    g.add(tube, rim, dark);
+    return g;
+  }
+
+  // ── A rope bridge ──────────────────────────────────────────────────────────
+  // Two platforms with the gap between, a plank deck across it, posts and a
+  // crossbar at each end, and rope rails that keep nothing in.
+  function bridgeMesh(t) {
+    const b = t.bridge;
+    const g = laneFrame(t.cx, 0, t.cz, b.dir);
+    const fromY = b.from * STEP_H,
+      toY = b.to * STEP_H;
+    const deckY = (a) => feltOf(t, t.cx + b.dir[0] * a, t.cz + b.dir[1] * a);
+    const plen = TILE / 2 - b.span;
+    for (const [x, y, top] of [
+      [-(TILE / 2 + b.span) / 2, fromY, mats.felt],
+      [(TILE / 2 + b.span) / 2, toY, mats.feltDark],
+    ]) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(plen, y - BASE_Y, TILE), [
+        mats.side,
+        mats.side,
+        top,
+        mats.side,
+        mats.side,
+        mats.side,
+      ]);
+      m.position.set(x, (y + BASE_Y) / 2, 0);
+      m.receiveShadow = true;
+      m.castShadow = true;
+      g.add(m);
+    }
+    // The steel plates the deck rests on.
+    g.add(
+      box(0.36, 0.03, b.half * 2, mats.steel, -b.span - 0.17, fromY + 0.015, 0),
+    );
+    g.add(
+      box(0.36, 0.03, b.half * 2, mats.steel, b.span + 0.17, toY + 0.015, 0),
+    );
+    // Planks.
+    const n = 16,
+      step = (2 * b.span) / n;
+    for (let k = 0; k < n; k++) {
+      const a = -b.span + step * (k + 0.5);
+      const y0 = deckY(a - step / 2),
+        y1 = deckY(a + step / 2);
+      const p = box(
+        step * 0.86,
+        0.07,
+        b.half * 2,
+        mats.plank,
+        a,
+        (y0 + y1) / 2 - 0.035,
+        0,
+      );
+      p.rotation.z = Math.atan2(y1 - y0, step);
+      g.add(p);
+    }
+    for (const s of [-1, 1])
+      g.add(
+        box(
+          2 * b.span,
+          0.08,
+          0.08,
+          mats.plank,
+          0,
+          (fromY + toY) / 2 - 0.12,
+          s * (b.half - 0.05),
+        ),
+      );
+    // Posts, crossbars and ropes.
+    const H = 1.5,
+      zp = b.half + 0.1;
+    const tops = [];
+    for (const [a, y] of [
+      [-b.span, fromY],
+      [b.span, toY],
+    ]) {
+      for (const s of [-1, 1]) {
+        g.add(box(0.12, H, 0.12, mats.post, a, y + H / 2, s * zp));
+        tops.push([a, y + H, s * zp]);
+      }
+      g.add(box(0.14, 0.12, zp * 2 + 0.2, mats.post, a, y + H - 0.06, 0));
+    }
+    for (const s of [-1, 1]) {
+      const zs = s * zp;
+      const pts = [];
+      for (let k = 0; k <= 12; k++) {
+        const u = k / 12,
+          a = -b.span + 2 * b.span * u;
+        const sag = Math.sin(Math.PI * u) * 0.75;
+        pts.push(
+          new THREE.Vector3(
+            a,
+            deckY(a) +
+              0.95 +
+              (H - 0.95) * (1 - Math.sin(Math.PI * u)) -
+              sag * 0.2,
+            zs,
+          ),
+        );
+      }
+      pts[0].y = (s < 0 ? tops[0] : tops[1])[1];
+      pts[12].y = (s < 0 ? tops[2] : tops[3])[1];
+      g.add(rope(pts));
+      // Down from each post top to the plate's corner.
+      g.add(
+        rope([
+          new THREE.Vector3(-b.span, fromY + H, zs),
+          new THREE.Vector3(-b.span - 0.33, fromY + 0.04, s * (b.half - 0.02)),
+        ]),
+      );
+      g.add(
+        rope([
+          new THREE.Vector3(b.span, toY + H, zs),
+          new THREE.Vector3(b.span + 0.33, toY + 0.04, s * (b.half - 0.02)),
+        ]),
+      );
+    }
+    return g;
+  }
+
+  function rope(points) {
+    const curve = new THREE.CatmullRomCurve3(points);
+    const m = new THREE.Mesh(
+      new THREE.TubeGeometry(
+        curve,
+        Math.max(4, points.length * 4),
+        0.022,
+        5,
+        false,
+      ),
+      mats.rope,
+    );
+    m.castShadow = true;
+    return m;
   }
 
   // A rail: a white box along the capsule, red on top, tilted to follow a
@@ -437,7 +1133,10 @@ export function makeScene(renderer) {
   const hideAim = () => (aim.visible = false);
 
   // Moving parts and the flag, at hole tick k.
+  let lastT = 0;
   function animate(k, t) {
+    puffTick(Math.min(0.1, Math.max(0, t - lastT)));
+    lastT = t;
     for (const { s, mesh } of live.spinners)
       mesh.rotation.y = -spinnerAngle(s, k, DT);
     for (const { g, mesh } of live.gates) {
@@ -445,6 +1144,15 @@ export function makeScene(renderer) {
       mesh.position.x = g.x + g.axis[0] * off;
       mesh.position.z = g.z + g.axis[1] * off;
     }
+    if (live.blimp) {
+      const { b, mesh, bar } = live.blimp;
+      const at = blimpAt(b, k);
+      // The gondola's floor at the timetable's height; a gentle bob.
+      mesh.position.set(at.x, at.y - 0.02 + Math.sin(t * 1.3) * 0.03, at.z);
+      bar.visible = at.leg !== "dock";
+    }
+    for (const { st, hub } of live.sails)
+      hub.rotation.x = sailAngle(st.blades, k, DT);
     if (live.flag) live.flag.rotation.y = Math.sin(t * 2.1) * 0.35;
   }
 
@@ -463,6 +1171,7 @@ export function makeScene(renderer) {
     showAim,
     hideAim,
     animate,
+    puff,
     resize,
   };
 }
