@@ -33,13 +33,14 @@ export const HOLES_FREE = [9, 18];
 export const MAX_STROKES = 8; // a hole picks you up after this many
 
 // ── The ball ─────────────────────────────────────────────────────────────────
-export const BALL_R = 0.22;
+export const BALL_R = 0.165; // a quarter smaller than the first cut (0.22)
 export const CUP_R = 0.42; // a little larger than life: it is a toy course
 export const V_MAX = 16; // a full-power putt, units a second
 export const MIN_POWER = 0.04; // a pull shorter than this is no putt at all
 export const G = 18; // what a ramp pulls with
-export const ROLL = 2.6; // rolling resistance on felt, units a second²
-export const DRAG = 0.35; // and a little that grows with speed, per second
+export const ROLL = 1.82; // rolling resistance on felt, units a second²
+export const DRAG = 0.245; // and a little that grows with speed, per second
+// (Both 30% below the first cut, 2.6 and 0.35: the ball rolls further.)
 export const SAND = 5; // sand multiplies rolling resistance by this
 export const E_WALL = 0.72; // restitution off a rail
 export const E_BUMPER = 0.95; // off a bumper post: livelier

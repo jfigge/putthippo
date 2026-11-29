@@ -53,8 +53,10 @@ Holes are named from two word lists ("Mud Bath", "Lazy Loop").
 
 The feel numbers, all in `src/web/scripts/constants.js`:
 
-- A full putt is 16 units/s. Rolling resistance 2.6 units/s² plus 0.35/s of
-  speed: a full putt on the flat runs about six tiles.
+- The ball is 0.165 in radius (a quarter smaller than the first cut's 0.22).
+- A full putt is 16 units/s. Rolling resistance 1.82 units/s² plus 0.245/s of
+  speed (both 30% under the first cut's 2.6 and 0.35): a full putt on the
+  flat runs about seven and a half tiles.
 - Ramps pull with g = 18 along the slope (0.9 rise over 4), which beats
   rolling resistance, so a ball never rests on a ramp.
 - The cup is 0.42 across the radius, a little larger than life, and takes a
