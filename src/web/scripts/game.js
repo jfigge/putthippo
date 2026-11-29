@@ -116,6 +116,7 @@ export function boot({ createRenderer, w = window }) {
     yaw: -Math.PI / 2,
     yawTo: -Math.PI / 2,
     camH: 4.2,
+    camDist: CAM_DIST,
     overhead: false,
     timers: [],
   };
@@ -1064,9 +1065,9 @@ export function boot({ createRenderer, w = window }) {
       const fx = Math.cos(G.yaw),
         fz = Math.sin(G.yaw);
       camPos.set(
-        target.x - fx * CAM_DIST,
+        target.x - fx * G.camDist,
         ty + G.camH,
-        target.z - fz * CAM_DIST,
+        target.z - fz * G.camDist,
       );
       look.set(target.x + fx * 2.2, ty, target.z + fz * 2.2);
     }

@@ -112,6 +112,29 @@ export function makeScene(renderer) {
     rope: new THREE.MeshLambertMaterial({ color: 0xf2efe6 }),
     steel: new THREE.MeshLambertMaterial({ color: 0xb9c0c8 }),
     door: new THREE.MeshBasicMaterial({ color: 0x15110d }),
+    deep: new THREE.MeshBasicMaterial({ color: 0x050403 }),
+    // A tunnel's sides glow a little of their own, so they read as depth
+    // even on a wall in shadow.
+    plasterIn: new THREE.MeshLambertMaterial({
+      color: 0x9c8a6a,
+      emissive: 0x2a2014,
+    }),
+    barnIn: new THREE.MeshLambertMaterial({
+      color: 0x7a2a20,
+      emissive: 0x2a0c08,
+    }),
+    stoneIn: new THREE.MeshLambertMaterial({
+      color: 0x6e665c,
+      emissive: 0x1e1a16,
+    }),
+    hullIn: new THREE.MeshLambertMaterial({
+      color: 0x5a3a1e,
+      emissive: 0x1e1208,
+    }),
+    stoneLight: new THREE.MeshLambertMaterial({
+      color: 0xc9c0b0,
+      flatShading: true,
+    }),
     plaster: new THREE.MeshLambertMaterial({ color: 0xf1e4c6 }),
     roof: new THREE.MeshLambertMaterial({ color: 0xb5523b, flatShading: true }),
     barn: new THREE.MeshLambertMaterial({ color: 0xb3261e }),
@@ -329,6 +352,111 @@ export function makeScene(renderer) {
     return m;
   }
 
+  // ── Doorways ───────────────────────────────────────────────────────────────
+  // A doorway is a tunnel into the wall, not a painted square: the wall in
+  // front is extruded with the door's outline as a hole, so the opening has
+  // lit sides and an arched ceiling, the felt runs in, and the back of the
+  // tunnel is dark. A raised frame stands round the mouth.
+  const RECESS = 0.34;
+
+  // A door's outline in (across, up), as a shape or a hole path.
+  function doorOutline(P, c, w, y0, h, arch) {
+    const p = new P();
+    const x0 = c - w / 2,
+      x1 = c + w / 2;
+    p.moveTo(x0, y0);
+    p.lineTo(x1, y0);
+    if (arch) {
+      const r = w / 2;
+      p.lineTo(x1, y0 + h - r);
+      p.absarc(c, y0 + h - r, r, 0, Math.PI, false);
+    } else {
+      p.lineTo(x1, y0 + h);
+      p.lineTo(x0, y0 + h);
+    }
+    p.lineTo(x0, y0);
+    return p;
+  }
+
+  // A slab of wall `width` across and `height` up with doors through it,
+  // `depth` thick, set at local x = `at` and running into the building
+  // (toward +x when facing the tee, toward −x for a back wall).
+  function doorWall({
+    width,
+    height,
+    doors,
+    w = DOOR_W,
+    y0 = 0,
+    h,
+    arch,
+    depth = RECESS,
+    at,
+    back = false,
+    mat,
+    inner,
+    frame,
+  }) {
+    const sgn = back ? 1 : -1; // shape x → local z: mirrored for a front wall
+    const shape = new THREE.Shape();
+    shape.moveTo(-width / 2, y0 - 0.06);
+    shape.lineTo(width / 2, y0 - 0.06);
+    shape.lineTo(width / 2, height);
+    shape.lineTo(-width / 2, height);
+    shape.closePath();
+    for (const c of doors)
+      shape.holes.push(doorOutline(THREE.Path, sgn * c, w, y0, h, arch));
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth,
+      bevelEnabled: false,
+      curveSegments: 10,
+    });
+    const m = new THREE.Mesh(geo, [mat, inner]);
+    m.rotation.y = back ? -Math.PI / 2 : Math.PI / 2;
+    m.position.x = at;
+    m.castShadow = true;
+    m.receiveShadow = true;
+    const out = new THREE.Group();
+    out.add(m);
+    // The back of each tunnel, dark.
+    const inward = back ? -1 : 1;
+    for (const c of doors) {
+      const shade = new THREE.Mesh(
+        new THREE.PlaneGeometry(w + 0.02, h + 0.02),
+        mats.deep,
+      );
+      shade.rotation.y = back ? Math.PI / 2 : -Math.PI / 2;
+      shade.position.set(at + inward * (depth - 0.005), y0 + h / 2, c);
+      out.add(shade);
+    }
+    // The frame round each mouth: the outline grown a little, standing proud.
+    if (frame) {
+      for (const c of doors) {
+        const f = doorOutline(
+          THREE.Shape,
+          sgn * c,
+          w + 0.16,
+          y0,
+          h + 0.08,
+          arch,
+        );
+        f.holes.push(doorOutline(THREE.Path, sgn * c, w, y0, h, arch));
+        const fm = new THREE.Mesh(
+          new THREE.ExtrudeGeometry(f, {
+            depth: 0.06,
+            bevelEnabled: false,
+            curveSegments: 10,
+          }),
+          frame,
+        );
+        fm.rotation.y = m.rotation.y;
+        fm.position.x = at - inward * 0.06;
+        fm.castShadow = true;
+        out.add(fm);
+      }
+    }
+    return out;
+  }
+
   // ── Structures ─────────────────────────────────────────────────────────────
   // Built in the lane's frame: the door wall faces the tee at x = STRUCT_FRONT,
   // the back wall at STRUCT_BACK, rail to rail across z.
@@ -337,8 +465,32 @@ export function makeScene(renderer) {
     const g = laneFrame(st.x, t.level * STEP_H, st.z, st.dir);
     const W = LANE_HALF * 2,
       D = STRUCT_BACK - STRUCT_FRONT;
-    const holes = (x, list, h) => {
-      for (const c of list) g.add(box(0.03, h, DOOR_W, mats.door, x, h / 2, c));
+    // The building between its two door walls, and those walls.
+    const walls = (height, h, arch, mat, inner, frame, bodyMat = mat) => {
+      const fIn = STRUCT_FRONT + RECESS,
+        bIn = STRUCT_BACK - RECESS;
+      const body = box(
+        bIn - fIn,
+        height,
+        W,
+        bodyMat,
+        (fIn + bIn) / 2,
+        height / 2,
+        0,
+      );
+      body.material = [bodyMat, bodyMat, bodyMat, bodyMat, bodyMat, bodyMat];
+      g.add(body);
+      const common = { width: W, height, h, arch, mat, inner, frame };
+      g.add(
+        doorWall({
+          ...common,
+          doors: st.doors.map((d) => d.c),
+          at: STRUCT_FRONT,
+        }),
+      );
+      g.add(
+        doorWall({ ...common, doors: onward, at: STRUCT_BACK, back: true }),
+      );
     };
     const onward = st.doors
       .filter((d) => d.exit.kind === "onward")
@@ -346,7 +498,7 @@ export function makeScene(renderer) {
     const fx = STRUCT_FRONT - 0.016,
       bx = STRUCT_BACK + 0.016;
     if (st.kind === "house") {
-      g.add(box(D, 1.3, W, mats.plaster, 0, 0.65, 0));
+      walls(1.3, 0.66, true, mats.plaster, mats.plasterIn, mats.post);
       const r = roof(
         [
           [-1.05, 0],
@@ -359,29 +511,21 @@ export function makeScene(renderer) {
       r.position.y = 1.3;
       g.add(r);
       g.add(box(0.3, 0.6, 0.3, mats.stone, 0.3, 2.0, W * 0.3));
-      holes(
-        fx,
-        st.doors.map((d) => d.c),
-        0.58,
-      );
-      holes(bx, onward, 0.58);
-      for (const c of [-1.55, 0, 1.55])
-        if (st.doors.every((d) => Math.abs(d.c - c) > 0.6))
-          g.add(box(0.03, 0.34, 0.4, mats.glass, fx, 0.92, c));
-      for (const d of st.doors)
-        g.add(
-          box(
-            0.03,
-            0.3,
-            0.36,
-            mats.glass,
-            fx,
-            1.0,
-            d.c * 0.5 + (d.c ? 0 : 0.8),
-          ),
+      // Windows where the doors leave room, and a round one over each door.
+      for (const c of [-1.62, 0, 1.62])
+        if (st.doors.every((d) => Math.abs(d.c - c) > 0.65))
+          g.add(box(0.03, 0.34, 0.38, mats.glass, fx - 0.02, 0.95, c));
+      for (const d of st.doors) {
+        const o = new THREE.Mesh(
+          new THREE.CircleGeometry(0.12, 16),
+          mats.glass,
         );
+        o.rotation.y = -Math.PI / 2;
+        o.position.set(fx - 0.02, 1.0, d.c);
+        g.add(o);
+      }
     } else if (st.kind === "barn") {
-      g.add(box(D, 1.6, W, mats.barn, 0, 0.8, 0));
+      walls(1.6, 0.66, false, mats.barn, mats.barnIn, mats.trim);
       const r = roof(
         [
           [-1.0, 0],
@@ -395,38 +539,10 @@ export function makeScene(renderer) {
       );
       r.position.y = 1.6;
       g.add(r);
-      holes(
-        fx,
-        st.doors.map((d) => d.c),
-        0.62,
-      );
-      holes(bx, onward, 0.62);
-      // White trim round every door, and a hayloft door with its X.
-      for (const d of st.doors) {
-        g.add(box(0.05, 0.06, DOOR_W + 0.12, mats.trim, fx - 0.01, 0.65, d.c));
-        g.add(
-          box(
-            0.05,
-            0.68,
-            0.06,
-            mats.trim,
-            fx - 0.01,
-            0.34,
-            d.c - DOOR_W / 2 - 0.03,
-          ),
-        );
-        g.add(
-          box(
-            0.05,
-            0.68,
-            0.06,
-            mats.trim,
-            fx - 0.01,
-            0.34,
-            d.c + DOOR_W / 2 + 0.03,
-          ),
-        );
-      }
+      // White trim round every door (the frames), and a hayloft door with
+      // its X; a cross-brace on each door's lintel.
+      for (const d of st.doors)
+        g.add(box(0.05, 0.05, DOOR_W, mats.trim, fx - 0.05, 0.7, d.c));
       g.add(box(0.04, 0.5, 0.6, mats.door, fx, 1.25, 0));
       for (const s of [-1, 1]) {
         const x = box(0.05, 0.7, 0.05, mats.trim, fx - 0.02, 1.25, 0);
@@ -438,7 +554,7 @@ export function makeScene(renderer) {
     } else {
       // A windmill: a stone wall rail to rail, the tower on it, and four
       // sails turning in front of the middle door.
-      g.add(box(D, 0.75, W, mats.stone, 0, 0.375, 0));
+      walls(0.75, 0.56, true, mats.stone, mats.stoneIn, mats.stoneLight);
       const tower = new THREE.Mesh(
         new THREE.CylinderGeometry(0.72, 0.98, 2.3, 8),
         mats.tower,
@@ -452,12 +568,6 @@ export function makeScene(renderer) {
       cap.position.set(0.1, 0.75 + 2.3 + 0.42, 0);
       cap.castShadow = true;
       g.add(tower, cap);
-      holes(
-        fx,
-        st.doors.map((d) => d.c),
-        0.5,
-      );
-      holes(bx, onward, 0.5);
       const hub = new THREE.Group();
       hub.position.set(STRUCT_FRONT - 0.14, 2.15, 0);
       const boss = new THREE.Mesh(
@@ -512,8 +622,23 @@ export function makeScene(renderer) {
     g.add(box(D + 0.2, 0.06, W - 0.4, mats.gold, 0, 0.7, -0.15));
     for (const x of [-D / 2 - 0.05, D / 2 + 0.05])
       g.add(box(0.06, 0.18, W - 0.6, mats.hullDark, x, 1.04, -0.1));
-    // The hatch and its gangplank.
-    g.add(box(0.03, 0.5, DOOR_W, mats.door, fx, PLANK.rise + 0.25, 0));
+    // The hatch: a framed porch on the hull, with the tunnel running in, and
+    // its gangplank up to it.
+    g.add(
+      doorWall({
+        width: DOOR_W + 0.4,
+        height: PLANK.rise + 0.82,
+        doors: [0],
+        y0: PLANK.rise,
+        h: 0.6,
+        arch: true,
+        depth: RECESS,
+        at: STRUCT_FRONT - RECESS,
+        mat: mats.hull,
+        inner: mats.hullIn,
+        frame: mats.gold,
+      }),
+    );
     const plank = box(
       Math.hypot(PLANK.len, PLANK.rise),
       0.05,
