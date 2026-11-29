@@ -1,0 +1,176 @@
+<!doctype html>
+<!--
+  Putt Hippo's privacy policy. It ships in every build (Vite copies public/
+  into www/), and `make site` publishes it at
+  https://hippoherd.com/putthippo/privacy.html, the address the About card
+  links to and App Store Connect's Privacy Policy URL names. Keep it true to
+  the code: scores.js, server/board.js, net/link.js and app/updater.js.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy — Putt Hippo</title>
+    <meta
+      name="description"
+      content="What Putt Hippo keeps on your device, what it sends, and to whom."
+    />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --ink: #1d2a1e;
+        --soft: #4d5b4e;
+        --paper: #f7f9f4;
+        --mark: #279b2b;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --ink: #e6ede4;
+          --soft: #a9b6a7;
+          --paper: #121812;
+          --mark: #5ccf5f;
+        }
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font:
+          17px/1.6 system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+      }
+      main {
+        max-width: 42rem;
+        margin: 0 auto;
+        padding: 2.5rem 1.25rem 4rem;
+      }
+      h1 {
+        margin: 0;
+        font-size: 2rem;
+      }
+      h2 {
+        margin: 2rem 0 0.5rem;
+        font-size: 1.2rem;
+      }
+      .lede {
+        margin-top: 0.25rem;
+        color: var(--soft);
+      }
+      a {
+        color: var(--mark);
+      }
+      li + li {
+        margin-top: 0.35rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Privacy</h1>
+      <p class="lede">Putt Hippo · last updated 27 November 2026</p>
+
+      <p>
+        Putt Hippo has no accounts, no advertising, no analytics and no
+        tracking. It does not sell or share anything about you, and nothing it
+        sends is used to follow you across other apps or websites. What it does
+        keep and send is listed here in full. It is the same in the browser, the
+        desktop app and the iPhone app.
+      </p>
+
+      <h2>On your device</h2>
+      <p>
+        The game keeps these in its own storage on your device, and nowhere else
+        unless a section below says so:
+      </p>
+      <ul>
+        <li>
+          a random player id, made the first time the game runs. It is not tied
+          to your name, your device or any account, and it is never shown to
+          anyone;
+        </li>
+        <li>
+          the three-letter initials and the name you choose, if you choose them;
+        </li>
+        <li>
+          your settings, and one line per day you finished Today's course.
+        </li>
+      </ul>
+      <p>
+        Clearing the game's site data (in the browser), uninstalling the app, or
+        deleting its data removes all of it.
+      </p>
+
+      <h2>The daily board</h2>
+      <p>
+        When you finish Today's course and have entered initials, the game sends
+        your player id, initials, the day's number and your strokes to Putt
+        Hippo's board server. The server keeps one row per player id per day,
+        for two weeks: your first round of that day. Everyone can see the day's
+        top ten and their own place, showing initials and strokes only. Player
+        ids are never shown or given out. Until you enter initials, nothing is
+        sent; the game only reads the board.
+      </p>
+
+      <h2>Sharing a card</h2>
+      <p>
+        The card you share holds a link with your round in it: the course, the
+        name you typed, and each of your putts. It is in the part of the address
+        after the #, which browsers never send to any server; it goes only where
+        you paste it.
+      </p>
+
+      <h2>Multi-player</h2>
+      <p>
+        A multi-player round is played with people you share a four-letter room
+        code with. The other players in the room see your name and each of your
+        putts. The putts pass through the match server, which forwards them
+        without reading or storing them, and forgets the room when everyone
+        leaves. Your player id is never sent to the room.
+      </p>
+
+      <h2>Who runs the servers</h2>
+      <p>
+        The board and match server runs on Cloudflare, which logs requests to
+        its own infrastructure, including IP addresses, as described in
+        <a
+          href="https://www.cloudflare.com/privacypolicy/"
+          rel="noopener noreferrer"
+          >Cloudflare's privacy policy</a
+        >. The browser version is served from hippoherd.com by GitHub Pages,
+        which does the same under
+        <a
+          href="https://docs.github.com/site-policy/privacy-policies/github-privacy-statement"
+          rel="noopener noreferrer"
+          >GitHub's privacy statement</a
+        >. We do not receive those logs or keep any of our own.
+      </p>
+
+      <h2>The desktop app's updates</h2>
+      <p>
+        The desktop app looks for updates on GitHub Releases only when you turn
+        the automatic check on, or choose Help ▸ Check for Updates… The iPhone
+        app updates through the App Store and makes no such check.
+      </p>
+
+      <h2>Children</h2>
+      <p>
+        Putt Hippo asks no one for an email address, a birthday or a location.
+        The most it shows other people is three letters on the public daily
+        board, and the name you choose to the friends you share a card or a room
+        with. Initials that spell something rude are refused.
+      </p>
+
+      <h2>Removing your score, and questions</h2>
+      <p>
+        To have your rows taken off the public daily board, or to ask anything
+        about this policy, write to
+        <a href="mailto:hippoherd@gmail.com">hippoherd@gmail.com</a> with your
+        initials and score. If this policy changes, the new one appears here
+        with a new date.
+      </p>
+    </main>
+  </body>
+</html>

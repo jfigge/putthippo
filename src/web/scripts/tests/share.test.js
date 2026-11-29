@@ -1,0 +1,122 @@
+/*
+ * Copyright 2026 Jason Figge
+ *
+ * This file is part of Putt Hippo.
+ *
+ * Putt Hippo is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU General Public License as published by the Free
+ * Software Foundation, either version 3 of the License, or (at your option)
+ * any later version.
+ *
+ * Putt Hippo is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+ * more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with Putt Hippo. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+// share.test.js — the card, and the challenge link that rebuilds a round.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  card,
+  square,
+  toPar,
+  holeStrokes,
+  encodeRound,
+  decodeRound,
+  challengeFrom,
+  challengeLink,
+  seedCode,
+  parseSeedCode,
+} from "../share.js";
+import { EMOJI, MAX_STROKES } from "../constants.js";
+
+const shot = (f = "r", k = 10) => ({
+  a: -1.571,
+  p: 0.5,
+  k,
+  x: 1.23,
+  z: -4.56,
+  f,
+});
+const round = {
+  day: 7,
+  seed: null,
+  name: "Jason",
+  holes: [
+    { par: 3, strokes: 1, shots: [shot("c")] },
+    { par: 3, strokes: 2, shots: [shot(), shot("c", 400)] },
+    { par: 3, strokes: 3, shots: [shot(), shot(), shot("c")] },
+    { par: 2, strokes: 4, shots: [shot("w"), shot(), shot("c")] },
+  ],
+};
+
+test("one square a hole, against par", () => {
+  assert.equal(square(1, 3), EMOJI.ace);
+  assert.equal(square(2, 3), EMOJI.under);
+  assert.equal(square(3, 3), EMOJI.par);
+  assert.equal(square(4, 3), EMOJI.bogey);
+  assert.equal(square(6, 3), EMOJI.worse);
+  assert.equal(toPar(30, 33), "−3");
+  assert.equal(toPar(33, 33), "E");
+  assert.equal(toPar(35, 33), "+2");
+});
+
+test("the card: title and total, squares, then the link", () => {
+  const text = card(round, "https://example.test/putthippo/");
+  const lines = text.split("\n");
+  assert.equal(lines[0], "⛳ Putt Hippo #7 — 10 (−1)");
+  assert.equal(
+    lines[1],
+    [EMOJI.ace, EMOJI.under, EMOJI.par, EMOJI.worse].join(""),
+  );
+  assert.match(
+    lines[2],
+    /^https:\/\/example\.test\/putthippo\/#c=[A-Za-z0-9_-]+$/,
+  );
+});
+
+test("a link carries the round back exactly", () => {
+  const back = decodeRound(encodeRound(round));
+  assert.equal(back.day, 7);
+  assert.equal(back.name, "Jason");
+  assert.equal(back.holes.length, 4);
+  assert.deepEqual(back.holes[1][1], shot("c", 400));
+  assert.deepEqual(back.holes.map(holeStrokes), [1, 2, 3, 4]);
+});
+
+test("a Free play course travels as its seed", () => {
+  const free = { ...round, day: null, seed: 0xf00dcafe, name: "Zoë 🦛" };
+  const back = decodeRound(encodeRound(free));
+  assert.equal(back.seed, 0xf00dcafe);
+  assert.equal(back.name, "Zoë 🦛");
+  assert.equal(seedCode(0xf00dcafe), "F00DCAFE");
+  assert.equal(parseSeedCode(" f00dcafe "), 0xf00dcafe);
+  assert.equal(parseSeedCode("not hex"), null);
+});
+
+test("a picked-up hole counts the most a hole can", () => {
+  assert.equal(holeStrokes([shot(), shot(), shot()]), MAX_STROKES);
+  assert.equal(holeStrokes([]), MAX_STROKES);
+});
+
+test("a mangled link is no challenge, not a crash", () => {
+  for (const bad of [
+    "",
+    "!!!",
+    "MXx",
+    encodeRound(round).slice(0, 20),
+    btoa("2|d1|x|1|"),
+  ])
+    assert.equal(decodeRound(bad), null);
+  assert.equal(challengeFrom({ hash: "" }), null);
+  const link = challengeLink(round, "https://hippoherd.com/putthippo/");
+  assert.equal(
+    challengeFrom({ hash: link.slice(link.indexOf("#")) }).name,
+    "Jason",
+  );
+});

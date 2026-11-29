@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0b1a10" />
+    <meta
+      name="description"
+      content="A new 3D mini-golf course every day. Putt it, share your card, and dare your friends to beat you."
+    />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <title>Putt Hippo</title>
+    <!--
+  Content-Security-Policy, as Duel Hippo's: everything from the app's own
+  origin (app:// in Electron, capacitor://localhost on iOS, the page's host on
+  the web). The match server's address is only known at build time, so ws:,
+  wss: and its board's http:/https: are open to any host.
+-->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss: http: https:; worker-src 'self' blob:"
+    />
+  </head>
+  <body>
+    <div id="view"></div>
+
+    <div id="hud" class="off">
+      <div id="card" class="glass">
+        <div class="row big">
+          <span>HOLE</span><b id="hHole">1</b><small id="hOf">/ 9</small>
+        </div>
+        <div class="row name" id="hName">Mud Bath</div>
+        <div class="row">
+          <span>PAR</span><b id="hPar">3</b><span>STROKES</span
+          ><b id="hStrokes">0</b>
+        </div>
+        <div class="row"><span>ROUND</span><b id="hTotal">E</b></div>
+      </div>
+      <div id="others" class="glass hidden"></div>
+      <div id="power" class="hidden">
+        <i><u id="powerFill"></u></i>
+      </div>
+      <div id="msg"></div>
+      <div id="help" class="glass hidden">
+        Drag back from the ball, let go to putt · drag anywhere else to look
+        around<br />
+        <kbd>←</kbd><kbd>→</kbd> aim · <kbd>↑</kbd><kbd>↓</kbd> power ·
+        <kbd>Space</kbd> putt<br />
+        <kbd>Q</kbd><kbd>E</kbd> turn the camera · <kbd>V</kbd> overhead ·
+        <kbd>M</kbd> sound · <kbd>P</kbd> pause
+      </div>
+      <div class="hint" id="hint">H controls · P pause</div>
+      <div id="touchbar">
+        <button id="bView" class="mini" aria-label="Overhead view">VIEW</button>
+        <button id="bPause" class="mini" aria-label="Pause">II</button>
+      </div>
+    </div>
+
+    <section id="title" class="ov">
+      <div class="box" id="titleBody">
+        <div class="head">
+          <img id="mascot" src="./favicon.svg" alt="" draggable="false" />
+          <div>
+            <h1><span>PUTT</span> <em>HIPPO</em></h1>
+            <p class="tag">Aim · Putt · Brag</p>
+          </div>
+        </div>
+        <button class="mode chal wide hidden" id="bChallenge">
+          <b><i aria-hidden="true">⚔</i> <span id="chTitle">Challenge</span></b
+          ><span id="chSub">Play their course against their ball.</span>
+        </button>
+        <div class="modes">
+          <button class="mode" id="bDaily">
+            <b>Today's course <em id="dNum">#1</em></b
+            ><span id="dSub">Nine new holes, the same for everyone.</span>
+          </button>
+          <button class="mode free" id="bFree">
+            <b>Free play</b
+            ><span>A fresh course, or one a friend gave you.</span>
+          </button>
+          <button class="mode online wide" id="bOnline">
+            <b><i aria-hidden="true">⚑</i> Multi-player</b
+            ><span>Up to eight friends on one course, putting at once.</span>
+          </button>
+        </div>
+        <div class="foot">
+          <span class="best">Streak <b id="streak">0</b></span>
+          <span class="btns"
+            ><button id="bScores" class="ghost">Scores</button
+            ><button id="bControls" class="ghost">Controls</button
+            ><button
+              id="bSettings"
+              class="ghost gear"
+              aria-label="Settings"
+              title="Settings"
+            >
+              ⚙
+            </button></span
+          >
+        </div>
+      </div>
+    </section>
+
+    <section id="free" class="ov hidden">
+      <div class="box">
+        <h2>Free play</h2>
+        <p>
+          A course nobody has played yet, or the one in a friend's code. Free
+          play doesn't touch your streak or the daily board.
+        </p>
+        <div class="pick" id="fHoles" role="group" aria-label="Holes">
+          <button data-holes="9" class="on">9 holes</button
+          ><button data-holes="18">18 holes</button>
+        </div>
+        <label class="callsign"
+          ><span>Course code</span
+          ><input
+            id="fCode"
+            maxlength="8"
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            placeholder="new course"
+            aria-label="Course code"
+        /></label>
+        <div class="foot">
+          <button id="fBack" class="ghost">Back</button
+          ><button id="fGo" class="ghost go">Play</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="settings" class="ov hidden">
+      <div class="box setBox">
+        <h2>Settings</h2>
+        <div class="setRows">
+          <span>Sound</span
+          ><button id="bMute" class="ghost"><i>Sound</i> on</button>
+          <span>Camera on a new hole</span
+          ><button id="bCam" class="ghost">
+            <i>Camera</i> behind the ball
+          </button>
+          <span class="updRow hidden">Check for updates</span
+          ><button id="bUpdates" class="ghost hidden">
+            <i>Updates</i> manual
+          </button>
+        </div>
+        <div class="foot">
+          <button id="bAbout" class="ghost">About Putt Hippo</button
+          ><button id="setBack" class="ghost">Back</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- The desktop app's update notes (scripts/updates.js). -->
+    <div id="upd" class="glass hidden" role="status">
+      <span></span
+      ><button id="updRestart" class="ghost hidden">Restart now</button>
+    </div>
+
+    <section id="controls" class="ov hidden">
+      <div class="box">
+        <h2>How to putt</h2>
+        <div class="keys kk">
+          <b>Mouse</b
+          ><span
+            >Press on the ball and drag back, like a catapult: the further, the
+            harder. Let go to putt.
+            <i>(Drag back to the ball to cancel.)</i></span
+          >
+          <b><kbd>←</kbd><kbd>→</kbd></b
+          ><span>Aim</span> <b><kbd>↑</kbd><kbd>↓</kbd></b
+          ><span>Power</span> <b><kbd>Space</kbd></b
+          ><span>Putt</span> <b><kbd>Q</kbd><kbd>E</kbd></b
+          ><span>Turn the camera <i>(or drag anywhere off the ball)</i></span>
+          <b><kbd>V</kbd></b
+          ><span>Overhead view of the whole hole</span> <b>Rules</b
+          ><span
+            >Water costs a stroke and puts you back where you putted from. Eight
+            strokes and the hole picks you up.</span
+          >
+        </div>
+        <div class="keys tk">
+          <b>Putt</b
+          ><span
+            >Put your thumb on the ball, pull back, let go. Pull back to the
+            ball to cancel.</span
+          >
+          <b>Look</b><span>Drag anywhere off the ball to turn the camera.</span>
+          <b>VIEW</b><span>The whole hole from above.</span> <b>Rules</b
+          ><span
+            >Water costs a stroke and puts you back where you putted from. Eight
+            strokes and the hole picks you up.</span
+          >
+        </div>
+        <div class="foot">
+          <span class="kk">On the course, H shows the keys.</span
+          ><button id="ctBack" class="ghost">Back</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="between" class="ov hidden">
+      <div class="box">
+        <h2 id="bwTitle">Hole 1</h2>
+        <ol id="bwList" class="board"></ol>
+        <p id="bwNote" class="pickNote"></p>
+      </div>
+    </section>
+
+    <section id="over" class="ov hidden">
+      <div class="box">
+        <h2 id="oTitle">Round over</h2>
+        <div class="stats">
+          <span>Strokes<b id="oStrokes">0</b></span
+          ><span>To par<b id="oPar">E</b></span
+          ><span><i id="oThirdL">Streak</i><b id="oThird">0</b></span>
+        </div>
+        <p id="oVs" class="unlock hidden"></p>
+        <div id="oSquares" class="squares"></div>
+        <ol id="oTable" class="board hidden"></ol>
+        <label class="callsign hidden" id="oNameRow"
+          ><span>Name on your card</span
+          ><input
+            id="oName"
+            maxlength="12"
+            autocomplete="nickname"
+            spellcheck="false"
+            placeholder="so friends know it's you"
+            aria-label="Name on your card"
+        /></label>
+        <div class="foot share">
+          <span id="oShareNote">Send your card; the link plays your ball.</span>
+          <button id="oShare" class="ghost go">Share</button>
+        </div>
+        <div id="oDaily" class="hidden">
+          <h3 class="sub">Today's board</h3>
+          <ol id="oBoard" class="board"></ol>
+          <div id="oInit" class="initials hidden">
+            <input
+              id="oInitials"
+              maxlength="3"
+              autocomplete="off"
+              autocapitalize="characters"
+              spellcheck="false"
+              placeholder="AAA"
+              aria-label="Your initials"
+            /><button id="oInitSave" class="ghost">Put me on it</button>
+          </div>
+        </div>
+        <div class="modes" id="overModes">
+          <button class="mode" id="oAgain">
+            <b id="oAgainB">Play again</b
+            ><span id="oAgainS">Same course, new try.</span>
+          </button>
+          <button class="mode free" id="oMenu">
+            <b>Main menu</b><span>Back to the start.</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section id="scores" class="ov hidden">
+      <div class="box">
+        <h2 id="scTitle">Today's board</h2>
+        <ol id="scList" class="board"></ol>
+        <p id="scMsg"></p>
+        <div class="initials">
+          <input
+            id="scInitials"
+            maxlength="3"
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            placeholder="AAA"
+            aria-label="Your initials"
+          /><button id="scSave" class="ghost">Save initials</button>
+        </div>
+        <div class="foot">
+          <span
+            >Fewest strokes on Today's course. Your first round counts.</span
+          >
+          <button id="scBack" class="ghost">Back</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="pause" class="ov hidden">
+      <div class="box">
+        <h2>Paused</h2>
+        <div class="modes">
+          <button class="mode" id="resume">
+            <b>Resume</b><span>Back on the green.</span>
+          </button>
+          <button class="mode free" id="quit">
+            <b>Main menu</b><span>Leave this round.</span>
+          </button>
+        </div>
+        <div class="foot">
+          <span>Sound</span
+          ><button id="bMutePause" class="ghost"><i>Sound</i> on</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="online" class="ov hidden">
+      <div class="box">
+        <h2>Multi-player</h2>
+        <div id="onMenu">
+          <label class="callsign"
+            ><span>Your name</span
+            ><input
+              id="onName"
+              maxlength="12"
+              autocomplete="nickname"
+              spellcheck="false"
+              placeholder="Putter"
+              aria-label="Your name"
+          /></label>
+          <div class="modes">
+            <button class="mode" id="onHost">
+              <b>Make a room</b><span>Get a code to give your friends.</span>
+            </button>
+            <button class="mode free" id="onJoin">
+              <b>Join a room</b><span>Type in a friend's code.</span>
+            </button>
+          </div>
+        </div>
+        <div id="onEnter" class="hidden">
+          <input
+            id="onCode"
+            maxlength="4"
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            placeholder="CODE"
+            aria-label="Room code"
+          />
+          <div class="foot">
+            <span></span><button id="onGo" class="ghost">Join</button>
+          </div>
+        </div>
+        <div id="onRoom" class="hidden">
+          <div id="onCodeShow" class="code"></div>
+          <div class="pick" id="onCourse" role="group" aria-label="Course">
+            <button data-course="daily" class="on">Today's course</button
+            ><button data-course="free">New course</button>
+          </div>
+          <div class="pick" id="onHoles" role="group" aria-label="Holes">
+            <button data-holes="9" class="on">9 holes</button
+            ><button data-holes="18">18 holes</button>
+          </div>
+          <ol id="onPlayers" class="board"></ol>
+          <div class="foot">
+            <span id="onWho">Waiting for friends…</span
+            ><button id="onStart" class="ghost go">Start</button>
+          </div>
+        </div>
+        <p id="onMsg"></p>
+        <div class="foot">
+          <span id="onLink"></span>
+          <button id="onBack" class="ghost">Back</button>
+        </div>
+      </div>
+    </section>
+
+    <section
+      id="about"
+      class="ov hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-label="About Putt Hippo"
+    >
+      <div class="box aboutCard">
+        <img class="aboutLogo" src="./favicon.svg" alt="" draggable="false" />
+        <div class="aboutName">
+          <h2>Putt Hippo</h2>
+          <button
+            id="aboutInfo"
+            class="aboutInfo"
+            aria-controls="aboutBuild"
+            aria-expanded="false"
+            aria-label="Version information"
+            title="Version information"
+          >
+            i
+          </button>
+          <div id="aboutBuild" class="aboutBuild" hidden></div>
+        </div>
+        <p class="aboutSub">Daily 3D mini golf</p>
+        <p class="aboutDesc">
+          A new nine-hole course every day, the same for everyone. Share your
+          card, and the link in it lets friends play against your ball.
+        </p>
+        <p class="aboutLine aboutCredit">
+          <span>Created by Jason, coded by Claude</span
+          ><span class="aboutDot" aria-hidden="true">·</span
+          ><span>Copyright © 2026 Jason Figge</span>
+        </p>
+        <p class="aboutLine aboutSupport">
+          <span
+            ><span class="aboutLabel">Support:</span>
+            <a href="mailto:hippoherd@gmail.com">hippoherd@gmail.com</a></span
+          ><span class="aboutDot" aria-hidden="true">·</span
+          ><a
+            id="aboutPrivacy"
+            href="https://hippoherd.com/putthippo/privacy.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Privacy</a
+          ><span id="aboutDonateDot" class="aboutDot" aria-hidden="true">·</span
+          ><a
+            id="aboutDonate"
+            href="https://github.com/sponsors/jfigge"
+            target="_blank"
+            rel="noopener noreferrer"
+            ><span aria-hidden="true">♥</span> Sponsor Putt Hippo…</a
+          >
+        </p>
+        <button id="aboutClose" class="ghost">Close</button>
+      </div>
+    </section>
+
+    <script type="module" src="./scripts/main.js"></script>
+  </body>
+</html>

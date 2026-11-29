@@ -1,0 +1,114 @@
+# Putt Hippo: notes for Claude
+
+## What this is
+A three.js daily mini-golf game, built in Duel Hippo's shape. One web
+codebase (`src/web`) is bundled by Vite into `src/www`, and three shells run
+that bundle:
+
+- Electron (`src/app`)
+- the browser
+- iOS through Capacitor (`src/ios`)
+
+Every entry point is in the Makefile:
+
+- `make debug`, `make web` and `make ios` run the game.
+- `make test`, `make lint` and `make fmt-check` are the checks.
+
+## features/ belongs to the user
+`features/` holds the design notes (`DESIGN.md`). Read it; don't edit it
+unless asked. The feel numbers it quotes live in `constants.js`.
+
+## The invariant: a day's course never changes
+Today's course is nine holes laid out from the day number
+(`daily.js` → `rng.js` → `course.js`). Players share cards and challenge links
+for days already played, and the daily board ranks them, so anything that
+changes what a seed lays out changes history. `course.test.js` pins course
+#1's shape by hash. If a change moves it, say so and agree with the user how
+to handle it (for instance, a generator version chosen by day number) rather
+than updating the pin.
+
+The same goes for the ball: a challenge link replays putts from their angle,
+power and tick, so a change to `physics.js` or the feel numbers changes how
+old links replay. The ghost is put where the sender's ball stopped after each
+putt, so old links still end right, but the roll in between will differ.
+
+Rules that follow:
+
+- **No Math.random in course or physics.** Layouts draw from `mulberry32`
+  (integer arithmetic, the same in every engine); fresh seeds come from
+  `crypto` (`freshSeed`). `audio.js` may use Math.random for noise.
+- **Fixed steps.** `physics.js` steps by `DT` (1/120 s). The hole clock `k`
+  counts those steps from the hole's start and places the moving parts
+  (`spinnerAngle`, `gateOffset`). Never step by frame time.
+- **Quantise before you play.** A putt is rounded (`quantise`) before the
+  shooter's own copy is simulated, so the sender and the replay start from
+  the same numbers.
+- **Where it stopped is the truth.** Every putt that travels (link, room)
+  carries its rest position; replays snap to it.
+
+## Layout and modules
+`src/web/scripts/`:
+
+- `constants`: every number the course and ball are built from
+- `rng`: seeded randomness (`mulberry32`, `hash`, `freshSeed`)
+- `daily`: day numbers (local calendar; #1 is 28 November 2026)
+- `course`: lays out a hole from a seed; `tileAt`, `heightAt`, `slopeAt`
+- `physics`: one putt, in fixed steps; everything is a capsule
+- `scene`: the three.js picture of a hole, balls, the aim arrow
+- `share`: the card, the challenge link (encode/decode), strokes helpers
+- `scores`: the device store (id, initials, name, days played), the daily
+  board's client
+- `audio`: synthesised sounds, no files
+- `game`: flow, input, the frame loop and boot
+- `main`: the browser entry point
+- `about`, `updates`, `platform`, `rude`, `sha256`: from Duel Hippo, renamed
+- `net/`: `room` (a seat on the server's relay), `lobby` (the Multi-player
+  screen and its messages), `config` (where the server is)
+
+Only `game.js` (`boot`) and `main.js` touch the renderer; `scene.js` is called
+only by `game.js`. Everything else runs headless under Node.
+
+- Shell differences belong in `platform.js`, `src/app/` and `src/ios/`, never
+  in game code.
+- `src/app/main.js` serves `www/` over `app://putthippo/`, not `file://`.
+- The preload exposes `window.putthippo` and nothing else.
+
+## Multi-player
+Rooms use Duel Hippo's `server/room.js` unchanged but for `MAX_SEATS` (8).
+Putt Hippo sends only `g` envelopes through the relay — no WebRTC. The
+messages are listed at the top of `net/lobby.js`; bump `PROTO` in
+`net/room.js` whenever one changes shape. Each machine decides only its own
+ball: it announces each putt as struck (`shot`) and where it stopped
+(`rest`), and a hole ends on every machine once every present player's
+`rest` says done.
+
+## The match server
+`src/server/` is a Cloudflare Worker with its own `package.json`.
+- `room.js` holds the room rules, tested under Node.
+- `board.js` holds the daily board's rules and SQL; the `Board` Durable
+  Object (one, named "daily") runs it on its SQLite storage; the tests run
+  it on `node:sqlite`. It is the only thing the server stores.
+- Player ids are never returned by the server and never sent to a room.
+
+## Icons, releases and the website
+As Duel Hippo's:
+- `src/icons/putthippo.svg` is the drawing of record; `make icons` rasterises
+  every icon from it. hippoherd's `scripts/make-marks.mjs` copies the motif,
+  and `#769108` also appears in hippoherd's `content/hippos.mjs`.
+- `make release VERSION=x.y.z` cuts a release; the tag runs `release.yml`
+  (installers, GitHub Release, the web build into hippoherd).
+- The iPhone app builds but isn't released, and isn't mentioned on the
+  website until it is.
+- `make site` copies `src/www` into `../hippoherd/website/putthippo/`,
+  leaving `about/` (hippoherd generates it) alone.
+
+## Conventions
+- **License header.** Every first-party JS, MJS and CSS file under
+  `src/app`, `src/web` and `src/tools` starts with the GPL header. `make test`
+  checks it and `make license-headers` stamps it.
+- **Formatting.** ESLint flat config, plus Prettier at its defaults. Run both
+  from `src/`.
+- **Comments.** Explain why, not what. Credit numbers to DESIGN.md.
+- **Tests.** `node --test`. Game tests in `src/web/scripts/tests` (ESM),
+  Electron tests in `src/app/tests` (CommonJS), server tests in
+  `src/server/tests`.

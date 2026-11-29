@@ -1,0 +1,169 @@
+/*
+ * Copyright 2026 Jason Figge
+ *
+ * This file is part of Putt Hippo.
+ *
+ * Putt Hippo is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU General Public License as published by the Free
+ * Software Foundation, either version 3 of the License, or (at your option)
+ * any later version.
+ *
+ * Putt Hippo is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+ * more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with Putt Hippo. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+// scores.js — what the game keeps on the device, and the daily board's client.
+//
+// Kept in localStorage under one key: the player's random id (made once with
+// crypto, never shown, and sent only to the daily board), their initials and
+// room name, the settings, and one line per day they have finished Today's
+// course. The first round of a day is the one that counts, as in Wordle:
+// play it again for fun, but the board and the streak keep the first.
+//
+// The daily board lives on the match server (server/board.js). A score that
+// cannot be sent yet (offline, or no initials) waits here and goes with the
+// next try.
+
+import { serverUrl } from "./net/config.js";
+import { isRude } from "./rude.js";
+
+const KEY = "putthippo";
+
+function load(ls) {
+  try {
+    const s = JSON.parse(ls.getItem(KEY) || "{}");
+    return s && typeof s === "object" ? s : {};
+  } catch {
+    return {};
+  }
+}
+
+export function makeStore(ls = safeStorage()) {
+  const s = load(ls);
+  s.days ||= {};
+  s.opt ||= {};
+  s.pending ||= [];
+  s.initials ||= "";
+  s.name ||= "";
+  if (!s.id) s.id = uuid();
+  const save = () => {
+    try {
+      ls.setItem(KEY, JSON.stringify(s));
+    } catch {
+      // Private mode, or full: the game still plays, it just forgets.
+    }
+  };
+  save();
+  return { s, save };
+}
+
+function safeStorage() {
+  try {
+    const ls = globalThis.localStorage;
+    ls.setItem(KEY + ".probe", "1");
+    ls.removeItem(KEY + ".probe");
+    return ls;
+  } catch {
+    const mem = new Map();
+    return {
+      getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+      setItem: (k, v) => mem.set(k, String(v)),
+      removeItem: (k) => mem.delete(k),
+    };
+  }
+}
+
+function uuid(c = globalThis.crypto) {
+  if (c?.randomUUID) return c.randomUUID();
+  const b = c?.getRandomValues
+    ? c.getRandomValues(new Uint8Array(16))
+    : new Uint8Array(16);
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+export function parseInitials(v) {
+  const s = String(v || "")
+    .trim()
+    .toUpperCase();
+  return /^[A-Z]{3}$/.test(s) && !isRude(s) ? s : null;
+}
+
+// Today's round, finished: kept if it is the day's first. True if it was.
+export function recordDaily(store, day, round) {
+  const { s, save } = store;
+  if (s.days[day]) return false;
+  const st = round.holes.reduce((n, h) => n + h.strokes, 0);
+  const par = round.holes.reduce((n, h) => n + h.par, 0);
+  s.days[day] = { st, par, sq: round.holes.map((h) => h.strokes - h.par) };
+  s.pending.push({ day, st });
+  save();
+  return true;
+}
+
+// Days in a row with Today's course finished, counting back from today (or
+// from yesterday, if today's is still to play).
+export function streak(store, today) {
+  const days = store.s.days;
+  let d = days[today] ? today : today - 1,
+    n = 0;
+  while (days[d]) {
+    n++;
+    d--;
+  }
+  return n;
+}
+
+// ── The daily board ──────────────────────────────────────────────────────────
+
+export function boardBase(url = serverUrl()) {
+  return url ? url.replace(/^ws/, "http") : null;
+}
+
+export async function readBoard(
+  store,
+  day,
+  { fetch: f = globalThis.fetch } = {},
+) {
+  const base = boardBase();
+  if (!base) return null;
+  const res = await f(`${base}/board/daily?day=${day}&id=${store.s.id}`);
+  if (!res.ok) throw new Error(`board ${res.status}`);
+  return res.json();
+}
+
+// Send whatever is waiting. Quiet: a failure leaves it waiting.
+export async function flushPending(
+  store,
+  { fetch: f = globalThis.fetch } = {},
+) {
+  const base = boardBase();
+  const { s, save } = store;
+  if (!base || !s.initials || !s.pending.length) return null;
+  let last = null;
+  for (const p of [...s.pending]) {
+    try {
+      const res = await f(`${base}/board/daily`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: s.id, n: s.initials, day: p.day, st: p.st }),
+      });
+      if (res.ok || res.status === 400) {
+        // Sent, or refused for good (a day too old to count): either way, done.
+        s.pending = s.pending.filter((q) => q !== p);
+        save();
+        if (res.ok) last = await res.json();
+      }
+    } catch {
+      break;
+    }
+  }
+  return last;
+}

@@ -1,0 +1,1248 @@
+/*
+ * Copyright 2026 Jason Figge
+ *
+ * This file is part of Putt Hippo.
+ *
+ * Putt Hippo is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU General Public License as published by the Free
+ * Software Foundation, either version 3 of the License, or (at your option)
+ * any later version.
+ *
+ * Putt Hippo is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+ * more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with Putt Hippo. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+// game.js — flow, input, the frame loop and boot.
+//
+// A round is a list of holes (course.js) played one after another. On each
+// hole the ball waits for a putt ("aim"), rolls in fixed steps of DT
+// ("roll", physics.js), and either drops, goes in the water, or stops for the
+// next putt. Every putt is recorded as {a, p, k, x, z, f} — angle, power, the
+// hole tick it was struck at, where it stopped and how — which is all a
+// challenge link (share.js) or a room (net/lobby.js) needs to replay it.
+//
+// Only this module and main.js touch the renderer. The hole clock `k`
+// advances only while the game runs, so a paused solo game freezes the
+// spinners and gates where they were.
+
+import * as THREE from "three";
+import {
+  BALL_R,
+  DT,
+  MAX_STROKES,
+  HOLES_DAILY,
+  GHOST_COLOR,
+  PLAYER_COLORS,
+  TILE,
+} from "./constants.js";
+import { makeRound, heightAt, tileAt } from "./course.js";
+import { strike, step, quantise, ballAt } from "./physics.js";
+import { makeScene } from "./scene.js";
+import { dayNumber, daySeed, dayFromQuery } from "./daily.js";
+import { freshSeed } from "./rng.js";
+import {
+  card,
+  challengeFrom,
+  holeStrokes,
+  toPar,
+  square,
+  seedCode,
+  parseSeedCode,
+  SITE,
+} from "./share.js";
+import {
+  makeStore,
+  recordDaily,
+  streak,
+  readBoard,
+  flushPending,
+  parseInitials,
+  boardBase,
+} from "./scores.js";
+import { initAudio, sfx, setMuted, isMuted } from "./audio.js";
+import { bindAbout } from "./about.js";
+import { makeLobby } from "./net/lobby.js";
+
+const PULL_LEN = 4.5; // a drag this far back from the ball is a full putt
+const CAM_DIST = 6.8;
+const HOLE_PAUSE_MS = 1900; // between the drop and the next hole, alone
+const BETWEEN_MS = 3600; // the hole's standings, in a room
+
+const env = import.meta.env || {};
+
+export function boot({ createRenderer, w = window }) {
+  const doc = w.document;
+  const $ = (id) => doc.getElementById(id);
+  const store = makeStore();
+  setMuted(!!store.s.opt.mute);
+
+  const touch = w.matchMedia?.("(pointer: coarse)").matches;
+  doc.body.classList.toggle("touch", !!touch);
+
+  const renderer = createRenderer();
+  renderer.setPixelRatio(Math.min(w.devicePixelRatio || 1, 2));
+  $("view").appendChild(renderer.domElement);
+  const view = makeScene(renderer);
+
+  const today = dayFromQuery(w.location, env.DEV) ?? dayNumber();
+  let challenge = challengeFrom(w.location);
+
+  // ── State ──────────────────────────────────────────────────────────────────
+  const G = {
+    mode: null, // "daily" | "free" | "challenge" | "room"
+    round: null, // {day, seed, holes: [hole…]}
+    results: [], // per hole: {par, strokes, shots}
+    hi: 0,
+    hole: null,
+    ball: null,
+    mesh: null,
+    strokes: 0,
+    shots: [],
+    k: 0,
+    acc: 0,
+    putt: null,
+    cur: null,
+    phase: "idle", // "aim" | "roll" | "done" | "between" | "over" | "idle"
+    paused: false,
+    aimA: 0,
+    power: 0,
+    ghost: null,
+    others: new Map(), // seat → {name, color, mesh, ball, putt, strokes, done, results}
+    yaw: -Math.PI / 2,
+    yawTo: -Math.PI / 2,
+    camH: 4.2,
+    overhead: false,
+    timers: [],
+  };
+
+  const later = (fn, ms) => G.timers.push(w.setTimeout(fn, ms));
+  const clearTimers = () => {
+    G.timers.forEach((t) => w.clearTimeout(t));
+    G.timers = [];
+  };
+
+  // ── Screens ────────────────────────────────────────────────────────────────
+  const OVERLAYS = [
+    "title",
+    "free",
+    "settings",
+    "controls",
+    "between",
+    "over",
+    "scores",
+    "pause",
+    "online",
+  ];
+  const showOnly = (id) =>
+    OVERLAYS.forEach((o) => $(o).classList.toggle("hidden", o !== id));
+  const hud = (on) => $("hud").classList.toggle("off", !on);
+
+  function msg(text, sub = "", ms = 1600, gold = false) {
+    const el = $("msg");
+    el.textContent = text;
+    if (sub) {
+      const s = doc.createElement("small");
+      s.textContent = sub;
+      el.append(s);
+    }
+    el.classList.toggle("gold", gold);
+    el.classList.add("on");
+    w.clearTimeout(msg.t);
+    msg.t = w.setTimeout(() => el.classList.remove("on"), ms);
+  }
+
+  function title() {
+    clearTimers();
+    endRound();
+    G.mode = null;
+    G.paused = false;
+    showOnly("title");
+    hud(false);
+    const done = store.s.days[today];
+    $("dNum").textContent = `#${today}`;
+    $("dSub").textContent = done
+      ? `You went round in ${done.st} (${toPar(done.st, done.par)}). Play it again for fun.`
+      : "Nine new holes, the same for everyone.";
+    $("streak").textContent = streak(store, today);
+    if (challenge) {
+      const st = challenge.holes.reduce((n, h) => n + holeStrokes(h), 0);
+      $("bChallenge").classList.remove("hidden");
+      $("chTitle").textContent = `Beat ${challenge.name}: ${st}`;
+      $("chSub").textContent = challenge.day
+        ? `on course #${challenge.day}, against their ball.`
+        : `on course ${seedCode(challenge.seed)}, against their ball.`;
+    } else $("bChallenge").classList.add("hidden");
+    showIdleHole();
+  }
+
+  // Behind the title, a hole of today's course to look at.
+  function showIdleHole() {
+    const h = makeRound(daySeed(today), 1)[0];
+    G.hole = h;
+    view.build(h);
+    G.phase = "idle";
+    G.overhead = false;
+    G.idleT = 0;
+  }
+
+  // ── Starting rounds ────────────────────────────────────────────────────────
+  function startRound(
+    mode,
+    { day = null, seed = null, holes = HOLES_DAILY } = {},
+  ) {
+    initAudio();
+    clearTimers();
+    endRound();
+    G.mode = mode;
+    const s = day ? daySeed(day) : seed >>> 0;
+    G.round = { day, seed: day ? null : s, holes: makeRound(s, holes) };
+    G.results = [];
+    showOnly(null);
+    hud(true);
+    $("hOf").textContent = `/ ${holes}`;
+    if (mode === "room") {
+      for (const seat of lobby.order()) {
+        if (seat === lobby.seat()) continue;
+        const p = lobby.players.get(seat);
+        if (p) addOther(seat, p);
+      }
+    }
+    startHole(0);
+  }
+
+  function addOther(seat, p) {
+    G.others.set(seat, {
+      name: p.name,
+      color: p.color ?? PLAYER_COLORS[seat % PLAYER_COLORS.length],
+      mesh: null,
+      ball: null,
+      putt: null,
+      strokes: 0,
+      done: false,
+      pending: {},
+      results: [],
+    });
+  }
+
+  function endRound() {
+    G.putt = null;
+    view.removeBall(G.mesh);
+    G.mesh = null;
+    if (G.ghost) view.removeBall(G.ghost.mesh);
+    G.ghost = null;
+    for (const o of G.others.values()) view.removeBall(o.mesh);
+    G.others.clear();
+    view.hideAim();
+    $("power").classList.add("hidden");
+    $("others").classList.add("hidden");
+  }
+
+  function startHole(i) {
+    G.hi = i;
+    const h = (G.hole = G.round.holes[i]);
+    view.build(h);
+    G.k = 0;
+    G.acc = 0;
+    G.strokes = 0;
+    G.shots = [];
+    G.putt = null;
+    G.ball = ballAt(h.tee.x, h.tee.z);
+    view.removeBall(G.mesh);
+    G.mesh = view.makeBall(0xffffff);
+    G.overhead = store.s.opt.view === "overhead";
+    $("bView").classList.toggle("on", G.overhead);
+
+    if (G.ghost) view.removeBall(G.ghost.mesh);
+    G.ghost = null;
+    if (G.mode === "challenge" && challenge?.holes[i]) {
+      G.ghost = {
+        shots: challenge.holes[i],
+        idx: 0,
+        ball: ballAt(h.tee.x, h.tee.z),
+        putt: null,
+        strokes: 0,
+        holed: false,
+        mesh: view.makeBall(GHOST_COLOR, {
+          ghost: true,
+          label: challenge.name,
+        }),
+      };
+    }
+    for (const o of G.others.values()) {
+      view.removeBall(o.mesh);
+      o.mesh = view.makeBall(o.color, { label: o.name });
+      o.ball = ballAt(h.tee.x, h.tee.z);
+      o.putt = null;
+      o.strokes = 0;
+      o.done = false;
+      const p = o.pending[i];
+      if (p) applyRest(o, p);
+    }
+    hudUpdate();
+    msg(`Hole ${i + 1} · Par ${h.par}`, h.name, 1800);
+    if (!store.s.opt.taught)
+      later(
+        () =>
+          msg(
+            touch
+              ? "Pull back from the ball, let go"
+              : "Drag back from the ball, let go",
+            "the further you pull, the harder the putt",
+            3800,
+          ),
+        1900,
+      );
+    beginAim(true);
+  }
+
+  // The next putt: point the camera, and the arrow, at the next tile.
+  function beginAim(first = false) {
+    G.phase = "aim";
+    G.power = 0;
+    const [tx, tz] = waypoint();
+    const a = Math.atan2(tz - G.ball.z, tx - G.ball.x);
+    G.aimA = a;
+    G.yawTo = a;
+    if (first) G.yaw = a;
+  }
+
+  function waypoint() {
+    const h = G.hole;
+    const t = tileAt(h, G.ball.x, G.ball.z);
+    const i = t ? h.tiles.indexOf(t) : 0;
+    const last = h.tiles.length - 1;
+    if (i >= last - 1) return [h.cup.x, h.cup.z];
+    const n = h.tiles[i + 1];
+    return [n.cx, n.cz];
+  }
+
+  // ── The putt ───────────────────────────────────────────────────────────────
+  function putt(angle, power) {
+    if (G.phase !== "aim" || G.paused) return;
+    const shot = quantise(angle, power);
+    G.cur = { a: shot.a, p: shot.p, k: G.k };
+    G.putt = strike(G.hole, G.ball, shot, G.k);
+    G.strokes++;
+    G.phase = "roll";
+    view.hideAim();
+    $("power").classList.add("hidden");
+    sfx.putt(shot.p);
+    if (!store.s.opt.taught) {
+      store.s.opt.taught = true;
+      store.save();
+    }
+    if (G.mode === "room")
+      lobby.send({
+        k: "shot",
+        h: G.hi,
+        a: shot.a,
+        p: shot.p,
+        t: G.k,
+        x: G.ball.x,
+        z: G.ball.z,
+      });
+    hudUpdate();
+  }
+
+  function settled(p) {
+    const f = p.result === "cup" ? "c" : p.result === "water" ? "w" : "r";
+    G.shots.push({ ...G.cur, x: p.x, z: p.z, f });
+    G.ball = ballAt(p.x, p.z);
+    G.putt = null;
+    let done = false;
+    if (f === "w") {
+      G.strokes++;
+      sfx.water();
+      msg("Splash!", "one stroke, and back where you putted from", 1500);
+    }
+    if (f === "c") {
+      done = true;
+      holedOut();
+    } else if (G.strokes >= MAX_STROKES) {
+      done = true;
+      G.strokes = MAX_STROKES;
+      msg(
+        "Picked up",
+        `${MAX_STROKES} strokes is the most a hole counts`,
+        1800,
+      );
+      later(finishHole, HOLE_PAUSE_MS);
+      G.phase = "done";
+    } else beginAim();
+    if (G.mode === "room")
+      lobby.send({ k: "rest", h: G.hi, x: p.x, z: p.z, f, s: G.strokes, done });
+    hudUpdate();
+  }
+
+  function holedOut() {
+    G.phase = "done";
+    const d = G.strokes - G.hole.par;
+    const name =
+      G.strokes === 1
+        ? "Hole in one!"
+        : d <= -3
+          ? "Albatross!"
+          : d === -2
+            ? "Eagle!"
+            : d === -1
+              ? "Birdie!"
+              : d === 0
+                ? "Par"
+                : d === 1
+                  ? "Bogey"
+                  : d === 2
+                    ? "Double bogey"
+                    : `+${d}`;
+    sfx.cup();
+    if (d < 0)
+      sfx.cheer(G.strokes === 1 ? [523, 659, 784, 1047, 1319] : undefined);
+    msg(
+      name,
+      `${G.strokes} ${G.strokes === 1 ? "stroke" : "strokes"}`,
+      1800,
+      d < 0,
+    );
+    later(finishHole, HOLE_PAUSE_MS);
+  }
+
+  function finishHole() {
+    G.results[G.hi] = { par: G.hole.par, strokes: G.strokes, shots: G.shots };
+    hudUpdate();
+    if (G.mode === "room") return checkRoomHole();
+    nextHole();
+  }
+
+  function nextHole() {
+    if (G.hi + 1 < G.round.holes.length) startHole(G.hi + 1);
+    else roundOver();
+  }
+
+  // ── A room: everyone putts at once; a hole ends when all have finished ─────
+  function onGame(from, m) {
+    const o = G.others.get(from);
+    if (!o || G.mode !== "room") return;
+    if (m.k === "shot") {
+      if (m.h !== G.hi || G.phase === "between") return;
+      const shot = { a: Number(m.a), p: Number(m.p) };
+      if (![shot.a, shot.p, m.t, m.x, m.z].every(Number.isFinite)) return;
+      o.ball = ballAt(m.x, m.z);
+      o.putt = strike(G.hole, o.ball, shot, m.t);
+    } else if (m.k === "rest") {
+      if (![m.x, m.z, m.s].every(Number.isFinite)) return;
+      o.pending[m.h] = m;
+      if (m.done) o.results[m.h] = { strokes: Math.min(MAX_STROKES, m.s) };
+      if (m.h === G.hi) {
+        applyRest(o, m);
+        if (m.f === "w") sfx.water();
+        checkRoomHole();
+      }
+      hudUpdate();
+    }
+  }
+
+  function applyRest(o, m) {
+    o.putt = null;
+    o.ball = ballAt(m.x, m.z);
+    o.strokes = Math.min(MAX_STROKES, m.s);
+    o.done = !!m.done;
+  }
+
+  function onLeft(seat) {
+    const o = G.others.get(seat);
+    if (!o) return;
+    view.removeBall(o.mesh);
+    G.others.delete(seat);
+    msg(`${o.name} left`, "", 1400);
+    if (G.mode === "room") checkRoomHole();
+    hudUpdate();
+  }
+
+  function checkRoomHole() {
+    if (G.phase === "between" || G.phase === "over") return;
+    if (!G.results[G.hi]) return;
+    for (const o of G.others.values()) if (!o.results[G.hi]) return;
+    G.phase = "between";
+    const rows = standings(G.hi + 1);
+    $("bwTitle").textContent = `Hole ${G.hi + 1} · ${G.hole.name}`;
+    fillBoard($("bwList"), rows, (r) => [r.hole, toPar(r.total, r.par)]);
+    $("bwNote").textContent =
+      G.hi + 1 < G.round.holes.length
+        ? `Hole ${G.hi + 2} next…`
+        : "That's the round!";
+    showOnly("between");
+    later(() => {
+      showOnly(null);
+      nextHole();
+    }, BETWEEN_MS);
+  }
+
+  // Everyone's totals over the first n holes, best first.
+  function standings(n) {
+    const par = G.round.holes.slice(0, n).reduce((s, h) => s + h.par, 0);
+    const rows = [
+      {
+        name: lobby.players.get(lobby.seat())?.name || "You",
+        color: 0xffffff,
+        me: true,
+        total: sum(G.results.slice(0, n).map((r) => r?.strokes ?? MAX_STROKES)),
+        hole: G.results[n - 1]?.strokes ?? "–",
+        par,
+      },
+    ];
+    for (const o of G.others.values())
+      rows.push({
+        name: o.name,
+        color: o.color,
+        total: sum(
+          Array.from(
+            { length: n },
+            (_, i) => o.results[i]?.strokes ?? MAX_STROKES,
+          ),
+        ),
+        hole: o.results[n - 1]?.strokes ?? "–",
+        par,
+      });
+    return rows.sort((a, b) => a.total - b.total);
+  }
+
+  function fillBoard(list, rows, cells) {
+    list.textContent = "";
+    let rank = 0,
+      prev = null;
+    rows.forEach((r, i) => {
+      if (r.total !== prev) rank = i + 1;
+      prev = r.total;
+      const li = doc.createElement("li");
+      if (r.me) li.className = "mine";
+      const [mid, right] = cells(r);
+      li.innerHTML = `<span class="rk">${rank}</span><span class="nm"><i></i></span><em></em><b></b>`;
+      li.querySelector(".nm i").style.background = hex(r.color);
+      li.querySelector(".nm").append(r.name);
+      li.querySelector("em").textContent = mid;
+      li.querySelector("b").textContent = right;
+      list.append(li);
+    });
+  }
+
+  // ── The end of a round ─────────────────────────────────────────────────────
+  function roundOver() {
+    G.phase = "over";
+    view.hideAim();
+    const holes = G.results.map((r) => ({
+      par: r.par,
+      strokes: r.strokes,
+      shots: r.shots,
+    }));
+    const st = sum(holes.map((h) => h.strokes)),
+      par = sum(holes.map((h) => h.par));
+    const round = {
+      day: G.round.day,
+      seed: G.round.seed,
+      name: store.s.name || store.s.initials || "A friend",
+      holes,
+    };
+    G.lastRound = round;
+    $("oStrokes").textContent = st;
+    $("oPar").textContent = toPar(st, par);
+    $("oSquares").textContent = holes
+      .map((h) => square(h.strokes, h.par))
+      .join("");
+    $("oVs").classList.add("hidden");
+    $("oDaily").classList.add("hidden");
+    $("oTable").classList.add("hidden");
+    $("oShareNote").textContent = "Send your card; the link plays your ball.";
+    $("oNameRow").classList.toggle(
+      "hidden",
+      !!store.s.name || G.mode === "room",
+    );
+
+    const isToday = G.round.day === today;
+    let first = false;
+    if (isToday && G.mode !== "room") first = recordDaily(store, today, round);
+    if (G.round.day) {
+      $("oThirdL").textContent = "Streak";
+      $("oThird").textContent = streak(store, today);
+      $("oTitle").textContent =
+        `Course #${G.round.day}${isToday ? " — today's" : ""}`;
+    } else {
+      $("oThirdL").textContent = "Course";
+      $("oThird").textContent = seedCode(G.round.seed);
+      $("oTitle").textContent = "Free play";
+    }
+    if (G.mode === "challenge") {
+      const theirs = sum(challenge.holes.map(holeStrokes));
+      const vs = $("oVs");
+      vs.classList.remove("hidden");
+      vs.textContent =
+        st < theirs
+          ? `You beat ${challenge.name} by ${theirs - st}!`
+          : st > theirs
+            ? `${challenge.name} wins by ${st - theirs}. Send it back?`
+            : `All square with ${challenge.name}.`;
+    }
+    if (G.mode === "room") {
+      $("oTitle").textContent = "Final standings";
+      $("oTable").classList.remove("hidden");
+      fillBoard($("oTable"), standings(G.round.holes.length), (r) => [
+        "",
+        `${r.total} (${toPar(r.total, r.par)})`,
+      ]);
+      const boss = lobby.isOrganiser();
+      $("oAgainB").textContent = boss ? "Another round" : "Back to the room";
+      $("oAgainS").textContent = boss
+        ? "Same friends, back to the room."
+        : `${lobby.organiserName()} starts the next one.`;
+    } else {
+      $("oAgainB").textContent = "Play again";
+      $("oAgainS").textContent =
+        isToday && !first && G.mode !== "free"
+          ? "Same course. Your first round is the one that counts."
+          : "Same course, new try.";
+    }
+    if (isToday && G.mode !== "room") showDailyBoard();
+    later(() => {
+      showOnly("over");
+    }, 900);
+  }
+
+  async function showDailyBoard() {
+    if (!boardBase()) return;
+    $("oDaily").classList.remove("hidden");
+    $("oInit").classList.toggle("hidden", !!store.s.initials);
+    $("oBoard").innerHTML = `<li class="none">Loading…</li>`;
+    try {
+      const r = (await flushPending(store)) || (await readBoard(store, today));
+      renderBoard($("oBoard"), r);
+    } catch {
+      $("oBoard").innerHTML =
+        `<li class="none">The board can't be reached right now.</li>`;
+    }
+  }
+
+  // Today's par, for the board's "−3"s: the server keeps strokes only.
+  const todayPar = sum(
+    makeRound(daySeed(today), HOLES_DAILY).map((h) => h.par),
+  );
+
+  function renderBoard(list, r) {
+    list.textContent = "";
+    if (!r || !r.top?.length) {
+      list.innerHTML = `<li class="none">Nobody on today's board yet.</li>`;
+      return;
+    }
+    const mine = r.me?.rank;
+    r.top.forEach((e, i) => {
+      const li = doc.createElement("li");
+      if (mine === i + 1) li.className = "mine";
+      li.innerHTML = `<span class="rk">${i + 1}</span><span class="nm"></span><em></em><b></b>`;
+      li.querySelector(".nm").textContent = e.n;
+      li.querySelector("em").textContent = toPar(e.st, todayPar);
+      li.querySelector("b").textContent = e.st;
+      list.append(li);
+    });
+    if (r.me && r.me.rank > r.top.length) {
+      list.insertAdjacentHTML("beforeend", `<li class="gap">⋯</li>`);
+      const li = doc.createElement("li");
+      li.className = "mine";
+      li.innerHTML = `<span class="rk">${r.me.rank}</span><span class="nm"></span><em></em><b></b>`;
+      li.querySelector(".nm").textContent = r.me.n;
+      li.querySelector("em").textContent = toPar(r.me.st, todayPar);
+      li.querySelector("b").textContent = r.me.st;
+      list.append(li);
+    }
+  }
+
+  async function share() {
+    if (!G.lastRound) return;
+    const typed = $("oName").value.trim().slice(0, 12);
+    if (typed) {
+      store.s.name = typed;
+      store.save();
+      G.lastRound.name = typed;
+    }
+    const base =
+      w.location.protocol.startsWith("http") &&
+      !/localhost|127\.0\.0\.1/.test(w.location.host)
+        ? w.location.origin + w.location.pathname
+        : SITE;
+    const text = card(G.lastRound, base);
+    try {
+      if (touch && w.navigator.share) {
+        await w.navigator.share({ text });
+        return;
+      }
+      await w.navigator.clipboard.writeText(text);
+      $("oShareNote").textContent = "Copied. Paste it to your friends.";
+    } catch {
+      // No clipboard (an insecure page, or refused): a selectable copy.
+      const ta = doc.createElement("textarea");
+      ta.value = text;
+      doc.body.append(ta);
+      ta.select();
+      try {
+        doc.execCommand("copy");
+        $("oShareNote").textContent = "Copied. Paste it to your friends.";
+      } catch {
+        $("oShareNote").textContent = "Couldn't copy it here.";
+      }
+      ta.remove();
+    }
+  }
+
+  // ── HUD ────────────────────────────────────────────────────────────────────
+  function hudUpdate() {
+    if (!G.hole) return;
+    $("hHole").textContent = G.hi + 1;
+    $("hName").textContent = G.hole.name;
+    $("hPar").textContent = G.hole.par;
+    $("hStrokes").textContent = G.strokes;
+    const done = G.results.filter(Boolean);
+    const st = sum(done.map((r) => r.strokes)),
+      par = sum(done.map((r) => r.par));
+    $("hTotal").textContent = done.length ? `${st} (${toPar(st, par)})` : "E";
+
+    const box = $("others");
+    const rows = [];
+    if (G.ghost)
+      rows.push({
+        name: challenge.name,
+        color: GHOST_COLOR,
+        txt: G.ghost.holed ? `in ${G.ghost.strokes}` : String(G.ghost.strokes),
+        done: G.ghost.holed,
+      });
+    for (const o of G.others.values())
+      rows.push({
+        name: o.name,
+        color: o.color,
+        txt: o.done ? `✓ ${o.strokes}` : String(o.strokes),
+        done: o.done,
+      });
+    box.classList.toggle("hidden", !rows.length);
+    box.textContent = "";
+    for (const r of rows) {
+      const d = doc.createElement("div");
+      if (r.done) d.className = "done";
+      d.innerHTML = "<i></i><span></span><b></b>";
+      d.querySelector("i").style.background = hex(r.color);
+      d.querySelector("span").textContent = r.name;
+      d.querySelector("b").textContent = r.txt;
+      box.append(d);
+    }
+  }
+
+  // ── Input ──────────────────────────────────────────────────────────────────
+  const canvas = renderer.domElement;
+  const ray = new THREE.Raycaster();
+  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const ndc = new THREE.Vector2();
+  const hit = new THREE.Vector3();
+  let drag = null;
+
+  function ballScreen() {
+    const v = new THREE.Vector3(G.ball.x, ballY(G.ball), G.ball.z).project(
+      view.camera,
+    );
+    const r = canvas.getBoundingClientRect();
+    return {
+      x: r.left + ((v.x + 1) / 2) * r.width,
+      y: r.top + ((1 - v.y) / 2) * r.height,
+    };
+  }
+
+  function groundPoint(e) {
+    const r = canvas.getBoundingClientRect();
+    ndc.set(
+      ((e.clientX - r.left) / r.width) * 2 - 1,
+      -((e.clientY - r.top) / r.height) * 2 + 1,
+    );
+    ray.setFromCamera(ndc, view.camera);
+    plane.constant = -ballY(G.ball);
+    return ray.ray.intersectPlane(plane, hit) ? hit : null;
+  }
+
+  canvas.addEventListener("pointerdown", (e) => {
+    initAudio();
+    if (drag || G.phase === "idle") return;
+    canvas.setPointerCapture?.(e.pointerId);
+    const b = ballScreen();
+    const near =
+      Math.hypot(e.clientX - b.x, e.clientY - b.y) < (touch ? 70 : 48);
+    drag = {
+      id: e.pointerId,
+      aim: near && G.phase === "aim" && !G.paused,
+      x: e.clientX,
+      y: e.clientY,
+    };
+    if (drag.aim) {
+      G.power = 0;
+      $("power").classList.remove("hidden");
+    }
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!drag || drag.id !== e.pointerId) return;
+    if (drag.aim) {
+      const p = groundPoint(e);
+      if (!p) return;
+      const dx = G.ball.x - p.x,
+        dz = G.ball.z - p.z;
+      const len = Math.hypot(dx, dz);
+      G.power = Math.min(1, len / PULL_LEN);
+      if (len > 0.05) G.aimA = Math.atan2(dz, dx);
+    } else {
+      G.yawTo = G.yaw += (e.clientX - drag.x) * 0.008;
+      G.camH = Math.max(
+        1.4,
+        Math.min(11, G.camH + (e.clientY - drag.y) * 0.03),
+      );
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+    }
+  });
+  const release = (e) => {
+    if (!drag || drag.id !== e.pointerId) return;
+    const was = drag;
+    drag = null;
+    if (was.aim) {
+      $("power").classList.add("hidden");
+      if (G.power >= 0.06) putt(G.aimA, G.power);
+      else G.power = 0;
+    }
+  };
+  canvas.addEventListener("pointerup", release);
+  canvas.addEventListener("pointercancel", (e) => {
+    if (drag?.id === e.pointerId) {
+      drag = null;
+      G.power = 0;
+      $("power").classList.add("hidden");
+    }
+  });
+
+  const keys = new Set();
+  w.addEventListener("keydown", (e) => {
+    if (e.target?.tagName === "INPUT") return;
+    initAudio();
+    keys.add(e.code);
+    const playing =
+      G.phase !== "idle" &&
+      G.phase !== "over" &&
+      $("title").classList.contains("hidden");
+    if (e.code === "Space" || e.code === "Enter") {
+      if (playing && G.phase === "aim" && G.power >= 0.06) {
+        e.preventDefault();
+        putt(G.aimA, G.power);
+      }
+    } else if (e.code === "KeyV" && playing) toggleView();
+    else if (e.code === "KeyH" && playing) $("help").classList.toggle("hidden");
+    else if (e.code === "KeyM") toggleMute();
+    else if ((e.code === "KeyP" || e.code === "Escape") && playing)
+      togglePause();
+    if (e.code.startsWith("Arrow") && playing) e.preventDefault();
+  });
+  w.addEventListener("keyup", (e) => keys.delete(e.code));
+  w.addEventListener("blur", () => keys.clear());
+
+  function keyInput(dt) {
+    if (G.phase !== "aim" || G.paused) return;
+    const fine = keys.has("ShiftLeft") || keys.has("ShiftRight") ? 0.2 : 1;
+    let touched = false;
+    if (keys.has("ArrowLeft")) ((G.aimA -= 1.1 * fine * dt), (touched = true));
+    if (keys.has("ArrowRight")) ((G.aimA += 1.1 * fine * dt), (touched = true));
+    if (keys.has("ArrowUp"))
+      ((G.power = Math.min(1, G.power + 0.55 * fine * dt)), (touched = true));
+    if (keys.has("ArrowDown"))
+      ((G.power = Math.max(0, G.power - 0.55 * fine * dt)), (touched = true));
+    if (keys.has("KeyQ")) G.yawTo = G.yaw -= 1.6 * dt;
+    if (keys.has("KeyE")) G.yawTo = G.yaw += 1.6 * dt;
+    if (touched && !drag) {
+      $("power").classList.toggle("hidden", G.power <= 0);
+      if (keys.has("ArrowLeft") || keys.has("ArrowRight")) G.yawTo = G.aimA;
+    }
+  }
+
+  function toggleView() {
+    G.overhead = !G.overhead;
+    $("bView").classList.toggle("on", G.overhead);
+  }
+  function toggleMute() {
+    setMuted(!isMuted());
+    store.s.opt.mute = isMuted();
+    store.save();
+    labels();
+  }
+  function togglePause() {
+    if (!$("pause").classList.contains("hidden")) return resume();
+    if (G.mode !== "room") G.paused = true;
+    showOnly("pause");
+  }
+  function resume() {
+    G.paused = false;
+    G.acc = 0;
+    showOnly(null);
+  }
+
+  // ── The frame ──────────────────────────────────────────────────────────────
+  const clock = new THREE.Clock();
+  let time = 0;
+  const ballY = (b) => heightAt(G.hole, b.x, b.z) + BALL_R;
+
+  function frame() {
+    w.requestAnimationFrame(frame);
+    const dt = Math.min(clock.getDelta(), 0.1);
+    time += dt;
+    if (G.phase === "idle") {
+      G.idleT = (G.idleT || 0) + dt;
+      G.k++;
+      view.animate(G.k, time);
+      idleCamera(dt);
+      renderer.render(view.scene, view.camera);
+      return;
+    }
+    if (!G.paused) {
+      keyInput(dt);
+      G.acc += dt;
+      let n = 0;
+      while (G.acc >= DT && n++ < 24) {
+        G.acc -= DT;
+        tick();
+      }
+      if (n >= 24) G.acc = 0;
+    }
+    draw(dt);
+    renderer.render(view.scene, view.camera);
+  }
+
+  function tick() {
+    G.k++;
+    if (G.putt) {
+      step(G.putt);
+      for (const h of G.putt.hits) (sfx[h] || sfx.wall)();
+      if (G.putt.done) settled(G.putt);
+    }
+    const gh = G.ghost;
+    if (gh && !gh.holed) {
+      if (!gh.putt && gh.idx < gh.shots.length && G.k >= gh.shots[gh.idx].k) {
+        const s = gh.shots[gh.idx];
+        gh.putt = strike(G.hole, gh.ball, s, s.k);
+        gh.strokes++;
+      }
+      if (gh.putt) {
+        step(gh.putt);
+        if (gh.putt.done) {
+          const s = gh.shots[gh.idx++];
+          gh.ball = ballAt(s.x, s.z);
+          gh.putt = null;
+          if (s.f === "w") gh.strokes++;
+          if (s.f === "c") {
+            gh.holed = true;
+            gh.mesh.visible = false;
+          }
+          hudUpdate();
+        }
+      }
+    }
+    for (const o of G.others.values()) {
+      if (!o.putt) continue;
+      step(o.putt);
+      if (o.putt.done) {
+        o.ball = ballAt(o.putt.x, o.putt.z);
+        o.putt = null;
+      }
+    }
+  }
+
+  const spin = new THREE.Quaternion();
+  const axis = new THREE.Vector3();
+  function placeBall(mesh, b, p, dt) {
+    if (!mesh) return;
+    const x = p ? p.x : b.x,
+      z = p ? p.z : b.z;
+    mesh.position.set(x, heightAt(G.hole, x, z) + BALL_R, z);
+    if (p) {
+      const sp = Math.hypot(p.vx, p.vz);
+      if (sp > 0.01) {
+        axis.set(p.vz / sp, 0, -p.vx / sp);
+        spin.setFromAxisAngle(axis, (sp * dt) / BALL_R);
+        mesh.quaternion.premultiply(spin);
+      }
+    }
+  }
+
+  function draw(dt) {
+    view.animate(G.k, time);
+    placeBall(G.mesh, G.ball, G.putt, dt);
+    if (G.ghost) placeBall(G.ghost.mesh, G.ghost.ball, G.ghost.putt, dt);
+    for (const o of G.others.values()) {
+      placeBall(o.mesh, o.ball, o.putt, dt);
+      if (o.mesh) o.mesh.visible = !(o.done && o.pending[G.hi]?.f === "c");
+    }
+    if (G.phase === "aim" && (G.power > 0 || !drag)) {
+      view.showAim(G.ball.x, ballY(G.ball) - BALL_R, G.ball.z, G.aimA, G.power);
+      $("powerFill").style.width = `${Math.round(G.power * 100)}%`;
+    } else view.hideAim();
+    camera(dt);
+  }
+
+  const look = new THREE.Vector3();
+  const camPos = new THREE.Vector3();
+  function camera(dt) {
+    const c = view.camera;
+    const target = G.putt || G.ball;
+    if (!target) return;
+    const ty = heightAt(G.hole, target.x, target.z);
+    if (G.overhead) {
+      const [cx, cz, span] = holeSpan(G.hole);
+      camPos.set(cx, span * 1.25 + 6, cz + span * 0.55 + 2);
+      look.set(cx, 0, cz);
+    } else {
+      // Ease toward the aim's direction while aiming; hold it while rolling.
+      let d = G.yawTo - G.yaw;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      G.yaw += d * Math.min(1, dt * 3);
+      const fx = Math.cos(G.yaw),
+        fz = Math.sin(G.yaw);
+      camPos.set(
+        target.x - fx * CAM_DIST,
+        ty + G.camH,
+        target.z - fz * CAM_DIST,
+      );
+      look.set(target.x + fx * 2.2, ty, target.z + fz * 2.2);
+    }
+    const k = Math.min(1, dt * (G.overhead ? 3 : 5));
+    c.position.lerp(camPos, k);
+    if (!c.userData.look) c.userData.look = look.clone();
+    c.userData.look.lerp(look, k);
+    c.lookAt(c.userData.look);
+    view.sun.position.set(target.x + 12, 22, target.z + 8);
+    view.sun.target.position.set(target.x, 0, target.z);
+  }
+
+  function idleCamera() {
+    const [cx, cz, span] = holeSpan(G.hole);
+    const a = G.idleT * 0.12;
+    const r = span * 0.9 + 9;
+    view.camera.position.set(
+      cx + Math.cos(a) * r,
+      7 + span * 0.25,
+      cz + Math.sin(a) * r,
+    );
+    view.camera.lookAt(cx, 0, cz);
+    view.sun.position.set(cx + 12, 22, cz + 8);
+    view.sun.target.position.set(cx, 0, cz);
+  }
+
+  function holeSpan(h) {
+    if (h._span) return h._span;
+    let x0 = Infinity,
+      x1 = -Infinity,
+      z0 = Infinity,
+      z1 = -Infinity;
+    for (const t of h.tiles) {
+      x0 = Math.min(x0, t.cx);
+      x1 = Math.max(x1, t.cx);
+      z0 = Math.min(z0, t.cz);
+      z1 = Math.max(z1, t.cz);
+    }
+    return (h._span = [
+      (x0 + x1) / 2,
+      (z0 + z1) / 2,
+      Math.max(x1 - x0, z1 - z0) + TILE,
+    ]);
+  }
+
+  function resize() {
+    const wd = w.innerWidth,
+      ht = w.innerHeight;
+    renderer.setSize(wd, ht);
+    view.resize(wd, ht);
+  }
+  w.addEventListener("resize", resize);
+  resize();
+
+  doc.addEventListener("visibilitychange", () => {
+    if (
+      doc.hidden &&
+      G.mode &&
+      G.mode !== "room" &&
+      G.phase !== "over" &&
+      G.phase !== "idle"
+    )
+      togglePause();
+  });
+
+  // ── Buttons ────────────────────────────────────────────────────────────────
+  const click = (id, fn) => $(id).addEventListener("click", fn);
+  click("bDaily", () => startRound("daily", { day: today }));
+  click("bChallenge", () =>
+    startRound("challenge", {
+      day: challenge.day,
+      seed: challenge.seed,
+      holes: challenge.holes.length,
+    }),
+  );
+  click("bFree", () => showOnly("free"));
+  click("fBack", title);
+  for (const b of $("fHoles").children)
+    b.addEventListener("click", () => {
+      for (const o of $("fHoles").children) o.classList.toggle("on", o === b);
+    });
+  click("fGo", () => {
+    const holes = Number($("fHoles").querySelector(".on")?.dataset.holes) || 9;
+    const seed = parseSeedCode($("fCode").value) ?? freshSeed();
+    $("fCode").value = "";
+    startRound("free", { seed, holes });
+  });
+  click("bOnline", () => {
+    showOnly(null);
+    lobby.open();
+  });
+  click("onBack", () => {
+    lobby.leave();
+    lobby.close();
+    title();
+  });
+  click("bSettings", () => {
+    labels();
+    showOnly("settings");
+  });
+  click("setBack", title);
+  click("bControls", () => showOnly("controls"));
+  click("ctBack", title);
+  click("bScores", openScores);
+  click("scBack", title);
+  click("bMute", toggleMute);
+  click("bMutePause", toggleMute);
+  click("bCam", () => {
+    store.s.opt.view = store.s.opt.view === "overhead" ? "chase" : "overhead";
+    store.save();
+    labels();
+  });
+  click("bView", toggleView);
+  click("bPause", togglePause);
+  click("resume", resume);
+  click("quit", () => {
+    G.paused = false;
+    if (G.mode === "room") {
+      lobby.leave();
+    }
+    title();
+  });
+  click("oShare", share);
+  click("oMenu", () => {
+    if (G.mode === "room") lobby.leave();
+    title();
+  });
+  click("oAgain", () => {
+    if (G.mode === "room") {
+      endRound();
+      G.mode = null;
+      hud(false);
+      showOnly(null);
+      lobby.backToRoom();
+      return;
+    }
+    const r = G.round;
+    startRound(G.mode, { day: r.day, seed: r.seed, holes: r.holes.length });
+  });
+  const saveInitials = (input, then) => {
+    const v = parseInitials($(input).value);
+    if (!v) {
+      $(input).value = "";
+      $(input).placeholder = "A–Z";
+      return;
+    }
+    store.s.initials = v;
+    store.save();
+    then();
+  };
+  click("oInitSave", () => saveInitials("oInitials", showDailyBoard));
+  click("scSave", () => saveInitials("scInitials", openScores));
+
+  async function openScores() {
+    showOnly("scores");
+    $("scTitle").textContent = `Today's board · #${today}`;
+    $("scInitials").value = store.s.initials || "";
+    const list = $("scList");
+    if (!boardBase()) {
+      const mine = Object.entries(store.s.days)
+        .sort((a, b) => b[0] - a[0])
+        .slice(0, 7);
+      list.innerHTML = mine.length
+        ? ""
+        : `<li class="none">Finish Today's course and your rounds show here.</li>`;
+      for (const [d, r] of mine) {
+        const li = doc.createElement("li");
+        li.innerHTML = `<span class="rk"></span><span class="nm"></span><em></em><b></b>`;
+        li.querySelector(".nm").textContent = `Course #${d}`;
+        li.querySelector("em").textContent = toPar(r.st, r.par);
+        li.querySelector("b").textContent = r.st;
+        list.append(li);
+      }
+      $("scMsg").textContent =
+        "This build has no board server, so these are your own rounds.";
+      return;
+    }
+    $("scMsg").textContent = "";
+    list.innerHTML = `<li class="none">Loading…</li>`;
+    try {
+      renderBoard(
+        list,
+        (await flushPending(store)) || (await readBoard(store, today)),
+      );
+    } catch {
+      list.innerHTML = `<li class="none">The board can't be reached right now.</li>`;
+    }
+  }
+
+  function labels() {
+    const s = isMuted() ? "off" : "on";
+    $("bMute").innerHTML = `<i>Sound</i> ${s}`;
+    $("bMutePause").innerHTML = `<i>Sound</i> ${s}`;
+    $("bCam").innerHTML =
+      `<i>Camera</i> ${store.s.opt.view === "overhead" ? "overhead" : "behind the ball"}`;
+  }
+
+  // ── Multi-player ───────────────────────────────────────────────────────────
+  const lobby = makeLobby({
+    doc,
+    store,
+    today,
+    onStart: (r) => startRound("room", r),
+    onGame,
+    onLeft,
+    onClosed: (wasPlaying) => {
+      if (wasPlaying && G.mode === "room") {
+        title();
+        showOnly(null);
+        lobby.open();
+      }
+    },
+  });
+
+  bindAbout({
+    w,
+    beforeOpen: () =>
+      G.mode && G.mode !== "room" && G.phase !== "over" && (G.paused = true),
+  });
+  click("aboutClose", () => {
+    if ($("pause").classList.contains("hidden") && G.phase !== "over")
+      G.paused = false;
+  });
+
+  flushPending(store).catch(() => {});
+  labels();
+  title();
+  frame();
+
+  const api = { G, startRound, putt, title, ballScreen: () => ballScreen() };
+  // A handle for the browser play-tests (and a curious developer's console).
+  if (env.DEV || /[?&]debug\b/.test(w.location.search)) w.__putt = api;
+  return api;
+}
+
+const sum = (a) => a.reduce((s, v) => s + v, 0);
+const hex = (c) => "#" + (c >>> 0).toString(16).padStart(6, "0");
