@@ -84,17 +84,31 @@ a little. One a hole at most.
 
 ## The blimp
 
-A narrow ramp up to a rail, a dock beyond it, and a blimp that shuttles from
-the dock across a pond to a tile at least three further on (about four and a
-half on average). Up the ramp while it's docked and you ride; while it's
-away a red barrier knocks you back down the ramp. Carry on past the ramp's
-tile and a one-way flap stops the ball coming back for another go.
+Blimp holes are laid out as a loop round a pond:
 
+```
+        cup
+         |            j  the far side: the blimp's stop, high up
+ . . . . j - + .      +  corners;  #  the ramp back up
+ . . (pond)  # .      i  the blimp's corner; the ledge drops from
+ . . . . i - + .         i to the tile after it
+         |
+        tee
+```
+
+- The lane runs straight up to the corner, and the blimp's narrow ramp is
+  straight ahead at the far rail, a ball's width or more off the middle: a
+  straight shot, but one you aim.
+- Up the ramp while the blimp is docked and it carries the ball across the
+  pond to the top of the far side, which winds down ramps to the cup. While
+  it's away, a red barrier knocks the ball back down the ramp.
+- Miss the ramp and the lane turns and drops off a ledge, a level down,
+  which the ball can't climb back up. The long way loops round, climbs a ramp
+  back up and reaches the same stop.
 - The timetable is in ticks: 2 s at the dock, the flight at 2.6 units/s,
   1¼ s at the far side, the flight back. A ride replays exactly.
-- About three holes in ten have a blimp. Some holes are laid out as a
-  hairpin (up one leg, across, back down the other), the shape a blimp
-  shortcut wants.
+- About one hole in four from the third hole on (three in ten of those
+  eligible). A blimp hole runs 10 or 11 tiles, par 5.
 
 ## The ball
 

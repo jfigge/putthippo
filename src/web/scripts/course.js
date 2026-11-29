@@ -67,12 +67,12 @@ const CANNONS = [
   { side: -1, c: 1.3 },
 ];
 
-// The blimp: a dock beyond the rail at a corner, a narrow ramp up to it
-// straight ahead, and a blimp that shuttles from there to a tile several
-// turns further on, across a pond. Up the ramp while it's docked and you
-// ride; while it's away a barrier sends you back down. Past the corner a
-// one-way flap stops the ball coming back for another go. Its timetable is
-// in ticks, so a ride replays exactly.
+// The blimp: a narrow ramp straight ahead at a corner, a dock beyond the
+// rail, and a blimp that shuttles from there across a pond to the top of the
+// lane's far side. Up the ramp while it's docked and you ride; while it's
+// away a barrier sends you back down. Miss the ramp and the lane drops off a
+// ledge the ball can't climb back up, and goes the long way round. Its
+// timetable is in ticks, so a ride replays exactly.
 export const BLIMP = {
   ramp: { len: 1.05, rise: 0.36 },
   wait: 240, // at the dock, ticks
@@ -141,10 +141,9 @@ export function makeRound(seed, holes) {
 export function makeHole(seed, index = 0, total = 9) {
   const r = mulberry32(seed);
   const d = total > 1 ? index / (total - 1) : 0.5; // how far into the round
-  // Now and then a hairpin: up one leg, across, and back down the other,
-  // which is the shape a blimp shortcut wants.
-  const hook = d > 0.15 && r.chance(0.3);
-  const path = hook ? hairpin(r) : walk(r, d);
+  // Now and then a blimp hole: a loop round the blimp's pond (blimpLoop).
+  const loop = d > 0.15 && r.chance(0.3) ? blimpLoop(r) : null;
+  const path = loop ? loop.path : walk(r, d);
   const tiles = path.map(([gx, gz], i) => ({
     gx,
     gz,
@@ -160,11 +159,14 @@ export function makeHole(seed, index = 0, total = 9) {
   const last = tiles.length - 1;
   const straight = (t) => t.inDir && t.outDir && same(t.inDir, t.outDir);
 
+  if (loop) loopLevels(r, tiles, loop);
+
   // Ramps and bridges, on straight tiles between the tee and the cup, never
-  // two running; one bridge a hole at most.
+  // two running; one bridge a hole at most. (A blimp hole's levels are its
+  // own, set just above.)
   let level = 0,
     bridged = false;
-  for (let i = 0; i <= last; i++) {
+  for (let i = 0; i <= last && !loop; i++) {
     const t = tiles[i];
     t.level = level;
     const prev = tiles[i - 1];
@@ -195,8 +197,7 @@ export function makeHole(seed, index = 0, total = 9) {
     z: tl.cz + tl.inDir[1] * 0.7 + cr[1] * cs,
   };
 
-  const blimp =
-    hook || (d > 0.1 && r.chance(0.15)) ? makeBlimp(r, tiles, cup) : null;
+  const blimp = loop ? makeBlimp(r, tiles, loop) : null;
 
   // Obstacles. The tee and the cup's tile stay clear; spinners and gates
   // want a straight tile, so the ball meets them head on.
@@ -217,7 +218,7 @@ export function makeHole(seed, index = 0, total = 9) {
       t.cz + dir[1] * along + cross[1] * side,
     ];
     const sp = straight(t);
-    if (sp && !structures.length && r.chance(0.2 + 0.15 * d)) {
+    if (sp && !loop && !structures.length && r.chance(0.2 + 0.15 * d)) {
       t.feature = "structure";
       structures.push(makeStructure(r, tiles, i));
       continue;
@@ -394,17 +395,62 @@ function walk(r, d) {
   ];
 }
 
-// A hairpin: a legs of up to four tiles, three across (the corners and one
-// between, so the legs are a tile apart), and back down b.
-function hairpin(r) {
-  const a = r.int(3, 4),
-    b = r.int(2, Math.min(a, 7 - a)),
-    side = r.chance(0.5) ? 1 : -1;
+// A blimp hole. Up a straight leg to a corner, where the blimp's ramp sits
+// straight ahead, a little off the middle. Miss it and the lane turns and
+// drops off a ledge, loops the long way round the pond (climbing back up on
+// the way) and arrives at the top of the far side, which is where the blimp
+// sets you down; from there it winds down to the cup.
+//
+//          cup
+//           |            j is the far side: the blimp's stop
+//   . . . . j - + .      + corners, # the ramp back up
+//   . . (pond)  # .      i is the blimp's corner; the ledge drops
+//   . . . . i - + .      from i to the tile after it
+//           |
+//          tee
+function blimpLoop(r) {
+  const a = r.int(2, 3),
+    c = a === 2 ? r.int(2, 3) : 2,
+    s = r.chance(0.5) ? 1 : -1;
   const path = [];
   for (let k = 0; k < a; k++) path.push([0, -k]);
-  path.push([side, -(a - 1)], [2 * side, -(a - 1)]);
-  for (let k = 1; k <= b; k++) path.push([2 * side, -(a - 1) + k]);
-  return path;
+  const top = -(a + 1);
+  path.push(
+    [s, -(a - 1)],
+    [2 * s, -(a - 1)],
+    [2 * s, -a],
+    [2 * s, top],
+    [s, top],
+    [0, top],
+  );
+  for (let k = 1; k <= c; k++) path.push([0, top - k]);
+  return { path, i: a - 1, j: a + 5, climb: a + 2 };
+}
+
+// Its levels: the leg up to the blimp high, the ledge down, the long way
+// low until the ramp climbs back up, and down ramps after the blimp's stop.
+function loopLevels(r, tiles, loop) {
+  const last = tiles.length - 1;
+  tiles.forEach((t, k) => (t.level = k <= loop.i ? 1 : 0));
+  tiles[loop.i + 1].ledge = { from: 1, to: 0, dir: tiles[loop.i].outDir };
+  const up = tiles[loop.climb];
+  up.ramp = { from: 0, to: 1, dir: up.inDir };
+  let level = 1;
+  for (let k = loop.climb + 1; k <= last; k++) {
+    const t = tiles[k];
+    t.level = level;
+    const straight = t.inDir && t.outDir && same(t.inDir, t.outDir);
+    if (
+      k > loop.j &&
+      k < last &&
+      straight &&
+      !tiles[k - 1].ramp &&
+      (level === 1 || r.chance(0.5))
+    ) {
+      t.ramp = { from: level, to: level - 1, dir: t.inDir };
+      level--;
+    }
+  }
 }
 
 // May the walk step to (x, z) from (fx, fz)? Not onto the lane, and not next
@@ -423,51 +469,24 @@ function free(x, z, fx, fz, seen) {
 // A structure on tile i: its kind, its doors, and where each one leads. At
 // least one door always leads onwards; the rest may send the ball back
 // through a pipe set in the rail of an earlier tile.
-// A blimp, if the lane bends back on itself somewhere: a tile with a rail
-// facing a tile at least three further on, close enough to fly to. The ramp
-// runs up to that rail, so taking the blimp is a putt off the line of the
-// lane; carry on past it and the one-way flap keeps you from coming back.
-function makeBlimp(r, tiles, cup) {
-  const last = tiles.length - 1;
-  const free = (t) => !t.feature && !t.ramp && !t.bridge && !t.plank;
-  const options = [];
-  for (let i = 1; i <= last - 3; i++) {
-    const t = tiles[i];
-    if (!free(t)) continue;
-    for (const d of DIRS) {
-      if (same(d, [-t.inDir[0], -t.inDir[1]]) || same(d, t.outDir)) continue;
-      const dock = [t.cx + d[0] * (HALF + 0.75), t.cz + d[1] * (HALF + 0.75)];
-      for (let j = last; j >= i + 3; j--) {
-        const u = tiles[j];
-        if (!free(u) && j !== last) continue;
-        const dist = Math.hypot(u.cx - dock[0], u.cz - dock[1]);
-        if (dist >= 4 && dist <= 11) {
-          options.push({ i, j, d, dock });
-          break;
-        }
-      }
-    }
-  }
-  if (!options.length) return null;
-  // The biggest shortcut on offer.
-  const most = Math.max(...options.map((o) => o.j - o.i));
-  const { i, j, d, dock } = r.pick(options.filter((o) => o.j - o.i === most));
+// The blimp of a blimp hole: the ramp at the corner's far rail, the dock
+// beyond it, and a stop on the far side at the top of the descent.
+function makeBlimp(r, tiles, loop) {
+  const { i, j } = loop;
   const t = tiles[i],
     u = tiles[j];
+  const d = t.inDir;
   t.feature = "blimp";
   u.landing = true;
-  const c = r.range(-0.9, 0.9);
+  // Off the middle by a ball's width or more: a straight shot, but aimed.
+  const c = (r.chance(0.5) ? 1 : -1) * r.range(0.45, 1.0);
   const ramp = { ...BLIMP.ramp, half: DOOR_W / 2 };
   t.plank = { ...ramp, dir: d, end: HALF - WALL_R, c };
-  let drop = [u.cx, u.cz];
-  if (j === last) {
-    const away = [u.cx - cup.x, u.cz - cup.z],
-      l = Math.hypot(...away) || 1;
-    drop = [u.cx + (away[0] / l) * 0.6, u.cz + (away[1] / l) * 0.6];
-  }
   const cr = right(d);
+  const dock = [t.cx + d[0] * (HALF + 0.75), t.cz + d[1] * (HALF + 0.75)];
   // Where the gondola waits: just beyond the ramp's mouth.
   const at = [dock[0] + cr[0] * c, dock[1] + cr[1] * c];
+  const drop = [u.cx, u.cz];
   const dist = Math.hypot(drop[0] - at[0], drop[1] - at[1]);
   const fly = Math.round((dist / BLIMP.speed) * 120);
   return {
@@ -478,11 +497,12 @@ function makeBlimp(r, tiles, cup) {
     ramp,
     from: { x: at[0], z: at[1], y: t.level * STEP_H + ramp.rise },
     drop: { x: drop[0], z: drop[1], y: u.level * STEP_H },
-    // On the far side, a nudge toward the lane's way on.
-    push: u.outDir || u.inDir,
+    // On the far side, a nudge down the way on.
+    push: u.outDir,
     fly,
     period: BLIMP.wait + BLIMP.stay + 2 * fly,
     phase: r.int(0, BLIMP.wait + BLIMP.stay + 2 * fly - 1),
+    // The ledge out of the corner, which a ball can't climb back up.
     flap: { tile: i, dir: t.outDir },
   };
 }

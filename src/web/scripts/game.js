@@ -1004,7 +1004,16 @@ export function boot({ createRenderer, w = window }) {
     const y = p?.ride
       ? blimpAt(G.hole.blimp, p.k + p.ticks).y + 0.22
       : heightAt(G.hole, x, z);
-    mesh.position.set(x, y + BALL_R, z);
+    // Off a ledge it falls rather than jumps: the picture eases down to
+    // the felt (the physics has it there already).
+    let to = y + BALL_R;
+    const u = mesh.userData;
+    if (u.y !== undefined && to < u.y - 0.05 && !p?.ride) {
+      u.vy = (u.vy || 0) + 22 * dt;
+      to = Math.max(to, u.y - u.vy * dt);
+    } else u.vy = 0;
+    u.y = to;
+    mesh.position.set(x, to, z);
     if (p) {
       const sp = Math.hypot(p.vx, p.vz);
       if (sp > 0.01) {

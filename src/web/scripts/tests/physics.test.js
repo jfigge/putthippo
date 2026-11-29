@@ -380,10 +380,10 @@ test("while the blimp is away the barrier sends the ball back", () => {
     if (p.ride) rode = true;
   }
   assert.ok(!rode);
-  assert.equal(
-    tileAt(h, p.x, p.z),
-    h.tiles[b.tile],
-    "still on the dock's tile",
+  // Knocked back down the ramp, toward the tee: never past the corner.
+  assert.ok(
+    h.tiles.indexOf(tileAt(h, p.x, p.z)) <= b.tile,
+    "back down the leg",
   );
 });
 

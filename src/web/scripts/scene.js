@@ -639,8 +639,9 @@ export function makeScene(renderer) {
   }
 
   // ── The blimp ──────────────────────────────────────────────────────────────
-  // The ramp up to the rail, the dock beyond it, a pond under the route, the
-  // one-way flap, and the blimp itself (animated by the timetable).
+  // The ramp up to the rail, the dock beyond it, a pond under the route,
+  // and the blimp itself (animated by the timetable). The ledge needs no
+  // drawing: the next tile is simply a level lower.
   function blimpParts(hole, b) {
     const t = hole.tiles[b.tile];
     const y0 = t.level * STEP_H;
@@ -691,34 +692,6 @@ export function makeScene(renderer) {
     );
     g.add(bar);
     group.add(g);
-
-    // The one-way flap out of this tile: a hinged board and arrows.
-    const f = b.flap.dir;
-    const fg = laneFrame(t.cx, feltOf(t, t.cx, t.cz), t.cz, f);
-    const flap = box(
-      0.04,
-      0.3,
-      LANE_HALF * 2,
-      mats.barrier,
-      TILE / 2 - 0.05,
-      0.16,
-      0,
-    );
-    flap.rotation.z = -0.5;
-    fg.add(flap);
-    for (const z of [-1.0, 0, 1.0]) {
-      const s = new THREE.Shape();
-      s.moveTo(0, 0.18);
-      s.lineTo(0.3, 0);
-      s.lineTo(0, -0.18);
-      s.lineTo(0.08, 0);
-      s.closePath();
-      const a = new THREE.Mesh(new THREE.ShapeGeometry(s), mats.arrow);
-      a.rotation.x = -Math.PI / 2;
-      a.position.set(TILE / 2 - 0.7, 0.012, z);
-      fg.add(a);
-    }
-    group.add(fg);
 
     // A pond under the route, the hazard the blimp flies you over.
     const mx = (b.from.x + b.drop.x) / 2,

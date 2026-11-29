@@ -120,7 +120,7 @@ function* capsules(hole, k) {
         [bx, bz] = ex(b.c + b.ramp.half + 0.02);
       yield { ax, az, bx, bz, r: 0.1, kind: "wall", e: E_WALL };
     }
-    // The one-way flap out of the corner: it stops only a ball coming back.
+    // The ledge out of the corner: open going down, a wall coming back.
     const f = b.flap.dir,
       fc = [-f[1], f[0]];
     const mx = t.cx + f[0] * TILE_HALF,
@@ -131,7 +131,7 @@ function* capsules(hole, k) {
       bx: mx + fc[0] * TILE_HALF,
       bz: mz + fc[1] * TILE_HALF,
       r: 0.08,
-      kind: "flap",
+      kind: "wall",
       e: E_WALL,
       oneWay: f,
     };

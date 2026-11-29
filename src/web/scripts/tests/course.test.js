@@ -52,14 +52,14 @@ test("course #1 is the course #1 everyone played", () => {
   const r = makeRound(daySeed(1), 9);
   assert.deepEqual(
     r.map((h) => h.par),
-    [3, 3, 3, 5, 4, 2, 4, 3, 5],
+    [3, 3, 4, 5, 5, 3, 4, 3, 4],
   );
   assert.equal(r[0].name, "Grumpy Shallows");
   assert.equal(hash(JSON.stringify(r, drop)), PINNED_DAY1);
 });
-// Re-pinned once, before release, when structures, bridges and the blimp
-// joined the course (no one had played course #1 yet).
-const PINNED_DAY1 = 3747163998;
+// Re-pinned before release, as structures, bridges and blimp holes joined
+// the course (no one had played course #1 yet).
+const PINNED_DAY1 = 32838116;
 
 test("rng: integer arithmetic, so every engine agrees", () => {
   const r = mulberry32(42);
@@ -73,7 +73,10 @@ test("rng: integer arithmetic, so every engine agrees", () => {
 test("every hole is a lane: tee in the first tile, cup in the last, rails closed", () => {
   for (let day = 1; day <= 40; day++)
     for (const h of makeRound(daySeed(day), 9)) {
-      assert.ok(h.tiles.length >= 3 && h.tiles.length <= 9, "length");
+      assert.ok(
+        h.tiles.length >= 3 && h.tiles.length <= (h.blimp ? 11 : 9),
+        "length",
+      );
       assert.equal(tileAt(h, h.tee.x, h.tee.z), h.tiles[0]);
       assert.equal(tileAt(h, h.cup.x, h.cup.z), h.tiles.at(-1));
       assert.ok(h.par >= 2 && h.par <= 5);
@@ -247,6 +250,22 @@ test("blimps: a ramp to a rail, and a ride several tiles on", () => {
       assert.equal(at.leg, "dock");
       assert.ok(Math.abs(at.x - b.from.x) < 1e-9);
       if (b.to - b.tile >= 4) hairpins++;
+      // Straight ahead from the leg up to it, a little off the middle.
+      assert.ok(same(b.dir, t.inDir), "straight ahead");
+      assert.ok(Math.abs(b.c) >= 0.45, "not dead straight");
+      // Miss it, and the lane drops off a ledge…
+      const next = h.tiles[b.tile + 1];
+      assert.ok(next.ledge && next.level < t.level);
+      // …goes the long way round, climbing back up on the way…
+      const between = h.tiles.slice(b.tile + 1, b.to);
+      assert.ok(between.some((u) => u.ramp && u.ramp.to > u.ramp.from));
+      // …to the blimp's stop, which is high, and winds down to the cup.
+      const stop = h.tiles[b.to];
+      assert.ok(stop.level > next.level);
+      assert.ok(
+        h.tiles.slice(b.to).some((u) => u.ramp && u.ramp.to < u.ramp.from),
+      );
+      assert.ok(h.tiles.at(-1).level < stop.level);
     }
   assert.ok(n > 20 && hairpins > 5, `${n} blimps`);
 });
