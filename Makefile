@@ -265,7 +265,8 @@ release:
 	echo "  Putt Hippo $$CURRENT → $$NEW"; \
 	echo "  Test and lint, commit \"Release v$$NEW\", tag v$$NEW, push $(MAIN_BRANCH) and the tag."; \
 	echo "  The tag starts the Release workflow: signed installers for macOS, Windows"; \
-	echo "  and Linux, a GitHub Release, and the web build on hippoherd.com."; \
+	echo "  and Linux, a GitHub Release, the web build on hippoherd.com, and the"; \
+	echo "  iPhone app on TestFlight."; \
 	echo ""; \
 	if [ "$(YES)" != "1" ]; then \
 		printf "Release v$$NEW? [y/N] "; read ans; \

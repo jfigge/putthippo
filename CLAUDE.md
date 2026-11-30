@@ -101,9 +101,11 @@ As Duel Hippo's:
   every icon from it. hippoherd's `scripts/make-marks.mjs` copies the motif,
   and `#769108` also appears in hippoherd's `content/hippos.mjs`.
 - `make release VERSION=x.y.z` cuts a release; the tag runs `release.yml`
-  (installers, GitHub Release, the web build into hippoherd).
-- The iPhone app builds but isn't released, and isn't mentioned on the
-  website until it is.
+  (installers, GitHub Release, the web build into hippoherd, the iPhone app
+  to TestFlight).
+- The iPhone app goes to TestFlight only: it isn't put up for App Store
+  review (`make ios-submit`, by hand) and isn't mentioned on the website
+  until it is released.
 - `make site` copies `src/www` into `../hippoherd/website/putthippo/`,
   leaving `about/` (hippoherd generates it) alone.
 
