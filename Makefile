@@ -336,15 +336,18 @@ define ios_launch
 		cd "$(SRC_DIR)/ios/App" && \
 		xcodebuild -project App.xcodeproj -scheme App -configuration Debug \
 			-destination generic/platform=iOS -derivedDataPath "$(IOS_BUILD)" \
-			-allowProvisioningUpdates -quiet build && \
-		echo "Installing on $(DEVICE)…" && \
-		xcrun devicectl device install app --device $(DEVICE) "$(IOS_APP)" && \
-		xcrun devicectl device process launch --terminate-existing \
-			--device $(DEVICE) $(APP_ID) || { \
+			-allowProvisioningUpdates -quiet build || exit 1; \
+		echo "Installing on $(DEVICE)…"; \
+		xcrun devicectl device install app --device $(DEVICE) "$(IOS_APP)" || { \
 			echo ""; \
 			echo "  Could not install on $(DEVICE). Is it unlocked, and connected by"; \
 			echo "  cable or on this Mac's Wi-Fi? (xcrun devicectl list devices)"; \
 			exit 1; }; \
+		xcrun devicectl device process launch --terminate-existing \
+			--device $(DEVICE) $(APP_ID) || { \
+			echo ""; \
+			echo "  Installed on $(DEVICE), but iOS wouldn't open it: the phone is"; \
+			echo "  probably locked. Unlock it and tap Putt Hippo."; }; \
 	fi
 endef
 
