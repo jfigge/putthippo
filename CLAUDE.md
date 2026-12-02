@@ -55,20 +55,29 @@ Rules that follow:
 
 - `constants`: every number the course and ball are built from
 - `rng`: seeded randomness (`mulberry32`, `hash`, `freshSeed`)
-- `daily`: day numbers (local calendar; #1 is 28 November 2026)
+- `daily`: day and week numbers (local calendar; #1 is 28 November 2026,
+  week #1 starts Monday 30 November)
 - `course`: lays out a hole from a seed (lane, ramps, bridges, obstacles,
   structures, the blimp); `tileAt`, `heightAt`, `slopeAt`, `blimpAt`
 - `physics`: one putt, in fixed steps; everything is a capsule
 - `scene`: the three.js picture of a hole, balls, the aim arrow
+- `overview`: the whole-course view's framing (pure maths, tested)
 - `share`: the card, the challenge link (encode/decode), strokes helpers
 - `scores`: the device store (id, initials, name, days played), the daily
   board's client
 - `audio`: synthesised sounds, no files
+- `chat`: quick chat's set messages; `flags`: build-time features
+  (`QUICK_CHAT`, defined by `vite.config.mjs` from the environment)
 - `game`: flow, input, the frame loop and boot
 - `main`: the browser entry point
 - `about`, `updates`, `platform`, `rude`, `sha256`: from Duel Hippo, renamed
 - `net/`: `room` (a seat on the server's relay), `lobby` (the Multi-player
-  screen and its messages), `config` (where the server is)
+  screen and its messages), `config` (where the server is), `clock` (the
+  room's tick), `lockstep` (a room's hole, every ball on every machine)
+
+`src/tools/fairness.mjs` plays daily courses (or `--weekly` tours) with a
+greedy bot and lists any hole it can't finish; run it after changing the
+generator or the feel numbers.
 
 Only `game.js` (`boot`) and `main.js` touch the renderer; `scene.js` is called
 only by `game.js`. Everything else runs headless under Node.
@@ -82,17 +91,29 @@ only by `game.js`. Everything else runs headless under Node.
 Rooms use Duel Hippo's `server/room.js` unchanged but for `MAX_SEATS` (8).
 Putt Hippo sends only `g` envelopes through the relay — no WebRTC. The
 messages are listed at the top of `net/lobby.js`; bump `PROTO` in
-`net/room.js` whenever one changes shape. Each machine decides only its own
-ball: it announces each putt as struck (`shot`) and where it stopped
-(`rest`), and a hole ends on every machine once every present player's
-`rest` says done.
+`net/room.js` whenever one changes shape.
+
+A room plays in lockstep (`net/lockstep.js`): every machine steps every
+ball together (`physics.js` `worldStep`), so balls can hit each other.
+- A putt travels as `shot {h, a, p, t}` and is struck at tick `t`, which is
+  `INPUT_DELAY` ticks after it was made, on the shooter's machine too.
+- The room's clock (`net/clock.js`) is the organiser's; everyone else pings
+  it. A putt that arrives after its tick is played by rolling the world back
+  to a copy taken at that tick and replaying.
+- The organiser is the authority: once every ball has stopped it sends
+  `fix` (where every ball is) and everyone snaps to it; once every ball is
+  out it sends `next` with the hole's scores and the room tick the next
+  hole starts at.
+- `worldStep` is fixed in its order (putts, then moves, then ball–ball
+  contacts, then settles, all in seat order); keep it so.
 
 ## The match server
 `src/server/` is a Cloudflare Worker with its own `package.json`.
 - `room.js` holds the room rules, tested under Node.
-- `board.js` holds the daily board's rules and SQL; the `Board` Durable
-  Object (one, named "daily") runs it on its SQLite storage; the tests run
-  it on `node:sqlite`. It is the only thing the server stores.
+- `board.js` holds the daily and weekly boards' rules and SQL; the `Board`
+  Durable Object (one, named "daily", with a table for each) runs it on its
+  SQLite storage; the tests run it on `node:sqlite`. It is the only thing
+  the server stores.
 - Player ids are never returned by the server and never sent to a room.
 
 ## Icons, releases and the website

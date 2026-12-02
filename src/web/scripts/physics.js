@@ -41,6 +41,7 @@ import {
   SAND,
   E_WALL,
   E_BUMPER,
+  E_BALL,
   CAPTURE,
   PULL,
   STOP,
@@ -49,6 +50,7 @@ import {
   MIN_POWER,
   Q_ANGLE,
   Q_POWER,
+  MAX_STROKES,
 } from "./constants.js";
 import {
   tileAt,
@@ -99,12 +101,27 @@ export function strike(hole, ball, shot, k) {
   };
 }
 
-// The capsules at tick k: the rails, every post, and the moving parts where
-// the clock puts them, each with the surface velocity of the point nearest
-// (x, z), for a moving obstacle's kick.
-function* capsules(hole, k) {
-  for (const w of hole.walls) yield { ...w, kind: "wall", e: E_WALL };
-  for (const f of hole.faces || []) yield { ...f, kind: "wall", e: E_WALL };
+// Everything the ball can hit at tick k, in a fixed order: the rails, the
+// blimp's barrier and ledge, a windmill's sail, every post, then the
+// spinners and gates where the clock puts them, each with the surface
+// velocity of the point nearest the ball, for a moving obstacle's kick.
+function hitAll(putt, hole, k) {
+  const fixed = fixedOf(hole);
+  hitFixed(putt, fixed.walls);
+  for (const c of gates(hole, k)) collide(putt, c);
+  hitFixed(putt, fixed.posts);
+  for (const c of blades(hole, k)) collide(putt, c);
+}
+// Only the ones near enough to touch: a box round each, grown by its radius
+// and the ball's. (collide() would find the rest out of reach anyway.)
+function hitFixed(putt, list) {
+  for (const c of list)
+    if (putt.x >= c.x0 && putt.x <= c.x1 && putt.z >= c.z0 && putt.z <= c.z1)
+      collide(putt, c);
+}
+
+// The blimp's barrier and ledge, and a windmill's sail when it is down.
+function* gates(hole, k) {
   const b = hole.blimp;
   if (b) {
     const t = hole.tiles[b.tile];
@@ -118,7 +135,7 @@ function* capsules(hole, k) {
     if (blimpAt(b, k).leg !== "dock") {
       const [ax, az] = ex(b.c - b.ramp.half - 0.02),
         [bx, bz] = ex(b.c + b.ramp.half + 0.02);
-      yield { ax, az, bx, bz, r: 0.1, kind: "wall", e: E_WALL };
+      yield { ax, az, bx, bz, r: 0.06, kind: "wall", e: E_WALL };
     }
     // The ledge out of the corner: open going down, a wall coming back.
     const f = b.flap.dir,
@@ -146,21 +163,15 @@ function* capsules(hole, k) {
       az: st.z + st.dir[1] * a - st.cross[1] * h,
       bx: st.x + st.dir[0] * a + st.cross[0] * h,
       bz: st.z + st.dir[1] * a + st.cross[1] * h,
-      r: 0.08,
+      r: 0.05,
       kind: "sail",
       e: E_WALL,
     };
   }
-  for (const b of hole.bumpers)
-    yield {
-      ax: b.x,
-      az: b.z,
-      bx: b.x,
-      bz: b.z,
-      r: b.r,
-      kind: b.hub ? "wall" : "bumper",
-      e: b.hub ? E_WALL : E_BUMPER,
-    };
+}
+
+// The spinners' blades and the sliding gates.
+function* blades(hole, k) {
   for (const s of hole.spinners) {
     const th = spinnerAngle(s, k, DT);
     const c = Math.cos(th) * s.half,
@@ -197,12 +208,57 @@ function* capsules(hole, k) {
 
 const TILE_HALF = TILE / 2;
 
+// The capsules that never move — rails, structure walls and posts — made
+// once a hole rather than every step. Kept off the hole object's own keys
+// (a WeakMap), so a course's JSON, and its pinned hash, are untouched.
+const FIXED = new WeakMap();
+function fixedOf(hole) {
+  let f = FIXED.get(hole);
+  if (f) return f;
+  const boxed = (c) => {
+    const m = c.r + BALL_R + 1e-6;
+    return {
+      ...c,
+      x0: Math.min(c.ax, c.bx) - m,
+      x1: Math.max(c.ax, c.bx) + m,
+      z0: Math.min(c.az, c.bz) - m,
+      z1: Math.max(c.az, c.bz) + m,
+    };
+  };
+  f = {
+    walls: [...hole.walls, ...(hole.faces || [])].map((w) =>
+      boxed({ ...w, kind: "wall", e: E_WALL }),
+    ),
+    posts: hole.bumpers.map((b) =>
+      boxed({
+        ax: b.x,
+        az: b.z,
+        bx: b.x,
+        bz: b.z,
+        r: b.r,
+        kind: b.hub ? "wall" : "bumper",
+        e: b.hub ? E_WALL : E_BUMPER,
+      }),
+    ),
+  };
+  FIXED.set(hole, f);
+  return f;
+}
+
 const inside = (list, x, z) =>
   list.some((c) => (x - c.x) ** 2 + (z - c.z) ** 2 < c.r * c.r);
 
 // One step of DT. Mutates and returns the putt.
 export function step(putt) {
   if (putt.done) return putt;
+  if (move(putt)) settle(putt);
+  return putt;
+}
+
+// The first half of a step: the ball rolls, and hits what it hits. False
+// if it is out of play for the step (aboard the blimp, inside a structure,
+// or just through a door), so there is nothing to settle.
+function move(putt) {
   const h = putt.hole;
   const k = putt.k + putt.ticks;
   putt.hits.length = 0;
@@ -222,15 +278,15 @@ export function step(putt) {
       putt.vz = b.push[1] * 1.4;
       putt.hits.push("drop");
     }
-    return putt;
+    return false;
   }
 
   // Inside a structure: nothing to see until it comes out of its exit.
   if (putt.tunnel) {
     putt.ticks++;
-    if (--putt.tunnel.left > 0) return putt;
+    if (--putt.tunnel.left > 0) return false;
     emerge(putt);
-    return putt;
+    return false;
   }
 
   // Gravity down a ramp, then rolling resistance against the motion.
@@ -259,16 +315,23 @@ export function step(putt) {
   putt.x += putt.vx * DT;
   putt.z += putt.vz * DT;
 
-  for (const c of capsules(h, k)) collide(putt, c);
+  hitAll(putt, h, k);
   if (enterDoor(putt) || board(putt, k)) {
     putt.ticks++;
-    return putt;
+    return false;
   }
 
   putt.ticks++;
-  speed = Math.hypot(putt.vx, putt.vz);
-  const flat = sx === 0 && sz === 0;
+  putt.flat = sx === 0 && sz === 0;
+  return true;
+}
 
+// The second half: has it dropped, gone in the water, off the lane, or
+// stopped?
+function settle(putt) {
+  const h = putt.hole;
+  const speed = Math.hypot(putt.vx, putt.vz);
+  const flat = putt.flat;
   if (
     Math.hypot(h.cup.x - putt.x, h.cup.z - putt.z) < CUP_R - BALL_R * 0.35 &&
     speed < CAPTURE
@@ -462,3 +525,144 @@ export function simulate(hole, ball, shot, k) {
 }
 
 export const ballY = (hole, x, z) => heightAt(hole, x, z);
+
+// ── A room's balls, together ────────────────────────────────────────────────
+//
+// In a room every ball is on the course at once and they can hit each
+// other, so they are stepped together on one clock: the world. Each body is
+// a putt (above) that is `done` while it rests, plus whose it is (`seat`),
+// its strokes, and whether it is out of the hole (`out`: 1 holed, 2 picked
+// up). Every machine steps the same world from the same putts at the same
+// ticks (net/lockstep.js); a step is fixed in its order — the tick's putts
+// in seat order, every ball's move, the contacts pair by pair in seat
+// order, then every ball's settle — and draws on nothing but its inputs.
+
+// A world for `hole`, a ball for each seat at its spot [{seat, x, z}].
+export function makeWorld(hole, spots) {
+  return {
+    hole,
+    k: 0,
+    balls: [...spots]
+      .sort((a, b) => a.seat - b.seat)
+      .map(({ seat, x, z }) => ({
+        ...strike(hole, ballAt(x, z), { a: 0, p: 0 }, 0),
+        done: true,
+        result: "rest",
+        seat,
+        strokes: 0,
+        out: 0,
+        byShot: false,
+      })),
+    events: [],
+  };
+}
+
+export const bodyOf = (world, seat) => world.balls.find((b) => b.seat === seat);
+
+// One tick: `shots` [{seat, a, p}] are struck at its start. Afterwards
+// world.events holds what happened, for sounds: {seat, hits} and
+// {seat, result, byShot} as a ball comes to rest.
+export function worldStep(world, shots = []) {
+  const k = world.k;
+  const ev = (world.events = []);
+  for (const s of [...shots].sort((a, b) => a.seat - b.seat)) {
+    const b = bodyOf(world, s.seat);
+    if (!b || b.out) continue;
+    Object.assign(b, strike(world.hole, b, s, k), { byShot: true });
+    b.strokes++;
+  }
+  const free = world.balls.map((b) => !b.done && !b.out && move(b));
+  const list = world.balls;
+  for (let i = 0; i < list.length; i++)
+    for (let j = i + 1; j < list.length; j++)
+      contact(world, list[i], list[j], k);
+  list.forEach((b, i) => {
+    if (b.hits.length) ev.push({ seat: b.seat, hits: [...b.hits] });
+    if (!free[i] || b.done) return;
+    settle(b);
+    if (b.done) rested(b, ev);
+  });
+  world.k++;
+  return world;
+}
+
+function rested(b, ev) {
+  // Knocked into the water by someone else's ball: put back, no stroke.
+  if ((b.result === "water" || b.result === "fell") && b.byShot) b.strokes++;
+  if (b.result === "cup") b.out = 1;
+  else if (b.strokes >= MAX_STROKES) {
+    b.strokes = MAX_STROKES;
+    b.out = 2;
+  }
+  ev.push({ seat: b.seat, result: b.result, byShot: b.byShot, out: b.out });
+}
+
+// Two balls touching: pushed apart, and an impulse along the line between
+// them, as two equal masses. A ball at rest is woken; a ball inside a
+// structure, aboard the blimp or out of the hole is in nobody's way.
+function contact(world, a, b, k) {
+  if (a.out || b.out || a.tunnel || b.tunnel || a.ride || b.ride) return;
+  if (a.done && b.done) return;
+  let nx = b.x - a.x,
+    nz = b.z - a.z;
+  const d = Math.hypot(nx, nz);
+  const reach = BALL_R * 2;
+  if (d >= reach) return;
+  if (d < 1e-9) {
+    nx = 1;
+    nz = 0;
+  } else {
+    nx /= d;
+    nz /= d;
+  }
+  for (const body of [a, b]) if (body.done) wake(body, k + 1);
+  const push = (reach - d) / 2;
+  a.x -= nx * push;
+  a.z -= nz * push;
+  b.x += nx * push;
+  b.z += nz * push;
+  const vn = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
+  if (vn <= 0) return;
+  const j = ((1 + E_BALL) / 2) * vn;
+  a.vx -= j * nx;
+  a.vz -= j * nz;
+  b.vx += j * nx;
+  b.vz += j * nz;
+  if (vn > 0.4) {
+    a.hits.push("ball");
+    b.hits.push("ball");
+  }
+}
+
+// A resting ball set rolling by another: from where it lay, on the world's
+// clock, and not by its own putt.
+function wake(b, k) {
+  Object.assign(b, {
+    from: { x: b.x, z: b.z },
+    k,
+    ticks: 0,
+    done: false,
+    result: null,
+    byShot: false,
+  });
+}
+
+// A copy of the world's state, to roll back to; and back to it.
+export function snapshot(world) {
+  return {
+    k: world.k,
+    balls: world.balls.map((b) => ({
+      ...b,
+      from: { ...b.from },
+      tunnel: b.tunnel && { ...b.tunnel },
+      ride: b.ride && { ...b.ride },
+      hits: [],
+    })),
+  };
+}
+export function restore(world, snap) {
+  const s = snapshot(snap);
+  world.k = s.k;
+  world.balls = s.balls;
+  world.events = [];
+}

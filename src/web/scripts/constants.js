@@ -19,23 +19,25 @@
 
 // constants.js — every number the course and the ball are built from.
 //
-// The unit is the ball's world: a tile is TILE units square, about a metre
-// and a half of real felt. DESIGN.md (features/) explains where the feel
-// numbers came from; change them there first.
+// The unit is the course's: a tile is TILE units square, one real lane's
+// width (about 3 ft), so a unit is about 9.7 in. DESIGN.md (features/)
+// explains where the feel numbers came from; change them there first.
 
 // ── The course ───────────────────────────────────────────────────────────────
 export const TILE = 4; // one lane tile, edge to edge
 export const STEP_H = 0.9; // the rise of one ramp
-export const WALL_R = 0.14; // half a rail's thickness, as a capsule
-export const WALL_H = 0.38; // how far a rail stands above the felt
+export const WALL_R = 0.08; // half a rail's thickness, as a capsule (1.5 in)
+export const WALL_H = 0.28; // how far a rail stands above the felt
 export const HOLES_DAILY = 9;
 export const HOLES_FREE = [9, 18];
 export const MAX_STROKES = 8; // a hole picks you up after this many
 
 // ── The ball ─────────────────────────────────────────────────────────────────
-export const BALL_R = 0.165; // a quarter smaller than the first cut (0.22)
-export const CUP_R = 0.42; // a little larger than life: it is a toy course
-export const V_MAX = 16; // a full-power putt, units a second
+// Real proportions: a golf ball is 1.68 in across and the cup 4.25 in, so the
+// ball is 40% of the cup's width, and a lane is about 21 balls wide.
+export const BALL_R = 0.087;
+export const CUP_R = 0.22;
+export const V_MAX = 20; // a full-power putt, units a second
 export const MIN_POWER = 0.04; // a pull shorter than this is no putt at all
 export const G = 18; // what a ramp pulls with
 export const ROLL = 1.82; // rolling resistance on felt, units a second²
@@ -44,7 +46,8 @@ export const DRAG = 0.245; // and a little that grows with speed, per second
 export const SAND = 5; // sand multiplies rolling resistance by this
 export const E_WALL = 0.72; // restitution off a rail
 export const E_BUMPER = 0.95; // off a bumper post: livelier
-export const CAPTURE = 5.6; // slower than this over the cup and it drops
+export const E_BALL = 0.9; // one ball off another, in a room
+export const CAPTURE = 5; // slower than this over the cup and it drops
 export const PULL = 0.9; // the cup's lip draws a slow ball in, units a second²
 export const STOP = 0.06; // slower than this on the flat and it has stopped
 export const DT = 1 / 120; // the simulation's fixed step: replays depend on it

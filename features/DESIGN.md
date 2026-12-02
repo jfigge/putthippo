@@ -17,12 +17,23 @@ rooms and a board, and the web build published at hippoherd.com/putthippo/.
   at once. Each hole ends when everyone has holed out.
 - **Free play.** A fresh course from a random seed, or a friend's eight-digit
   course code. 9 or 18 holes.
+- **The weekly tour.** A harder 18-hole course, new each Monday and the same
+  for everyone, laid out from the week (week #1 starts Monday 30 November
+  2026). Play it as often as you like: your best round of the week counts,
+  on a week-long board.
 
 ## Controls
 
 One gesture: press on the ball, pull back like a catapult, let go. The further
-the pull, the harder the putt (a full pull is 4.5 units on the ground). Pull
+the pull, the harder the putt. The pull is measured on the course, not the
+screen: a full putt is 3.6 units back on the felt, so once the view widens
+the same finger movement gives more power. Past a full pull the power bar
+stops at MAX (it glows) while the pull and the view can carry on. Pull
 back to the ball to cancel. Anywhere off the ball, a drag turns the camera.
+On a phone the screen's edge comes quickly: hold the finger at the edge and
+the view slowly widens, so the pull keeps growing; move off the edge and the
+wider view stays, so you can ease forward for a softer putt. The view comes
+back in once the ball rolls.
 Keyboard: arrows to aim and set power, Space to putt, Q/E to turn the camera,
 V for the overhead view.
 
@@ -30,8 +41,10 @@ V for the overhead view.
 
 A hole is a lane of 4×4 tiles walked out on a grid from the tee. The walk
 never crosses itself and never runs beside itself, so every rail belongs to
-one tile. Holes get longer and turnier through a round: 4–6 tiles on the
-first, 6–9 on the last.
+one tile. Holes get longer and turnier through a round: 7–9 tiles on the
+first, 9–13 on the last, about 20 to 40 ft of real mini golf.
+`tools/fairness.mjs` plays the daily courses with a greedy bot to check
+every hole can be finished.
 
 On the lane:
 
@@ -46,15 +59,16 @@ On the lane:
 
 Structures, bridges and the blimp (below) take a tile of their own.
 
-Par is 2, plus one for a turn, one for three turns, one for two or more of
-spinner, gate, water and structure, and one for an eight-tile hole; 2 to 5.
+Par is 2, plus one for two turns, one for five, one for two or more of
+spinner, gate, water and structure, and one for an eleven-tile hole; 2 to 5.
 
 Holes are named from two word lists ("Mud Bath", "Lazy Loop").
 
 ## Structures
 
 A structure stands across a straight tile, rail to rail, so the only way on
-is through it. Doors are the cup's width. At most one a hole.
+is through it. Doors are about 6 in wide (0.62), three and a half balls. At
+most one a hole.
 
 | Structure | Doors | Where they go |
 |---|---|---|
@@ -108,20 +122,22 @@ Blimp holes are laid out as a loop round a pond:
 - The timetable is in ticks: 2 s at the dock, the flight at 2.6 units/s,
   1¼ s at the far side, the flight back. A ride replays exactly.
 - About one hole in four from the third hole on (three in ten of those
-  eligible). A blimp hole runs 10 or 11 tiles, par 5.
+  eligible). A blimp hole runs 11 to 13 tiles.
 
 ## The ball
 
 The feel numbers, all in `src/web/scripts/constants.js`:
 
-- The ball is 0.165 in radius (a quarter smaller than the first cut's 0.22).
-- A full putt is 16 units/s. Rolling resistance 1.82 units/s² plus 0.245/s of
+- Real proportions. A tile is one lane's width, about 3 ft, so a unit is
+  about 9.7 in. The ball (1.68 in) is 0.087 in radius and the cup (4.25 in)
+  0.22: the ball is 40% of the cup's width, and a lane about 21 balls wide.
+  (The first cuts were 0.22 and then 0.165, with a cup of 0.42.)
+- A full putt is 20 units/s. Rolling resistance 1.82 units/s² plus 0.245/s of
   speed (both 30% under the first cut's 2.6 and 0.35): a full putt on the
-  flat runs about seven and a half tiles.
+  flat runs about ten and a half tiles, some 34 ft.
 - Ramps pull with g = 18 along the slope (0.9 rise over 4), which beats
   rolling resistance, so a ball never rests on a ramp.
-- The cup is 0.42 across the radius, a little larger than life, and takes a
-  ball slower than 5.6 units/s. Its lip draws a slow ball in.
+- The cup takes a ball slower than 5 units/s. Its lip draws a slow ball in.
 - The simulation runs in fixed steps of 1/120 s, so a putt is fully decided
   by where it is struck from, its angle and power (both rounded to a
   thousandth) and the hole tick it is struck at.
@@ -149,10 +165,35 @@ between two engines can never leave the ghost somewhere the sender wasn't.
 
 Rooms are Duel Hippo's, four-letter codes on the same Worker code, up to
 eight seats. A round sends a few messages a minute, so everything goes
-through the room's relay and there is no WebRTC. Each putt is announced as it
-is struck (so everyone sees it roll) and again where it stopped (the truth).
-The organiser — the longest in the room — picks Today's course or a new one,
-and 9 or 18 holes. Balls don't collide with each other.
+through the room's relay and there is no WebRTC. The organiser — the longest
+in the room — picks Today's course or a new one, and 9 or 18 holes.
+
+Everyone putts at once, from their own spot across the tee, and the balls
+hit each other (equal masses, restitution 0.9). It runs in lockstep:
+
+- Each putt is sent as its direction, its power and the tick it is to be
+  struck at: a fifth of a second (24 ticks) after it was made, on every
+  machine, so it has reached everyone by then and balls meet at the same
+  moment everywhere. Every machine runs the same simulation of every ball;
+  the server only relays.
+- The organiser keeps the room's clock; the others ask it the time every
+  couple of seconds. A putt that arrives late anyway is played by rolling
+  back to its tick and replaying the few seconds since.
+- Fixed steps, a fixed order (putts, rolls, contacts, all in seat order) and
+  nothing random during play. To cover last-bit differences between
+  devices, the organiser says where every ball is once they have all
+  stopped, and everyone puts them there.
+- A ball knocked into the water goes back where it lay, with no stroke; one
+  knocked into the cup counts. Holed and picked-up balls leave the course.
+- Challenge ghosts are unchanged, and don't collide.
+
+Quick chat, in rooms only: no typed text or voice, so nothing to moderate.
+The 💬 button opens a row of eight set messages along the top (Nice shot!,
+Oops!, So close!, Lucky!, Watch this, Get out of my way!, Well played, Good
+game; `scripts/chat.js`); a tap sends the message's number to the room, and
+it shows over the sender's ball and by their name for a couple of seconds.
+It is a build-time feature, not a setting: `QUICK_CHAT=off` in the
+environment (in CI, the repository's Actions variable) leaves it out.
 
 ## The daily board
 
@@ -160,6 +201,14 @@ On the match server: one row per player per day, the first round, kept two
 weeks. Three initials A–Z (rude ones refused), behind a random id that is
 never shown. Fewest strokes first, then who finished first. A day is accepted
 while it is today somewhere on Earth.
+
+## The weekly board
+
+Beside the daily board, in the same Durable Object: one row per player per
+week, their best round (ties to whoever got there first), kept four weeks.
+The same three initials and hidden id. The tour's holes are laid out as if
+well into a round (difficulty from 0.35 up rather than 0), leave fewer tiles
+bare and lean to gates, sand and water.
 
 ## Look
 
@@ -171,7 +220,9 @@ wheel (Keep's yellow at 50, Scan's green at 94), at Duel Hippo's contrast
 in the cup and a ball, on the snout.
 
 The 3D: low-poly, flat-shaded trees, rocks and grazing hippos around the
-lane; felt tiles in alternating greens; white rails with red tops.
+lane; felt tiles in alternating greens; slim white rails (1.5 in) with red
+tops. The line art is thin: rails, posts, blades, gates, door frames and
+trim are all sized against the real ball, not a toy one.
 
 ## Later
 

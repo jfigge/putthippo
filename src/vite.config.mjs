@@ -18,7 +18,15 @@ process.env.VITE_APP_VERSION = JSON.parse(
   readFileSync(here("./package.json"), "utf8"),
 ).version;
 
+// Build-time features, not settings: QUICK_CHAT (the environment, or the
+// repository's Actions variable of that name in CI) set to 0, off, false or
+// no leaves quick chat out of the build. Unset, it is in.
+const off = (v) => /^(0|off|false|no)$/i.test(String(v ?? "").trim());
+
 export default defineConfig({
+  define: {
+    __QUICK_CHAT__: JSON.stringify(!off(process.env.QUICK_CHAT)),
+  },
   root: here("./web"),
   base: "./",
   publicDir: here("./web/public"),

@@ -30,12 +30,18 @@ import {
   TOP,
   HIDDEN,
   KEEP_DAYS,
+  KEEP_WEEKS,
 } from "../board.js";
-import { utcDayNumber } from "../../web/scripts/daily.js";
+import {
+  utcDayNumber,
+  utcWeekNumber,
+  weekOf,
+  weekDays,
+} from "../../web/scripts/daily.js";
 
-const fresh = () => {
+const fresh = (kind = "daily") => {
   const db = new DatabaseSync(":memory:");
-  return makeBoard((sql, ...binds) => db.prepare(sql).all(...binds));
+  return makeBoard((sql, ...binds) => db.prepare(sql).all(...binds), kind);
 };
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const NOW = Date.UTC(2026, 11, 3, 12); // course #6, at noon UTC
@@ -132,4 +138,80 @@ test("old days are cleared as new rounds arrive", () => {
   b.submit({ id: id(1), n: "AAA", day: DAY - KEEP_DAYS - 1, st: 30 }, 1);
   b.submit({ id: id(2), n: "BBB", day: DAY, st: 30 }, 2);
   assert.equal(b.read(DAY - KEEP_DAYS - 1).total, 0);
+});
+
+// ── The weekly tour ──────────────────────────────────────────────────────────
+const WEEK = utcWeekNumber(NOW);
+
+test("weeks run Monday to Sunday, from Monday 30 November 2026", () => {
+  assert.equal(weekOf(3), 1, "course #3 is that Monday");
+  assert.equal(weekOf(9), 1, "and #9 the Sunday");
+  assert.equal(weekOf(10), 2);
+  assert.equal(weekOf(2), 0);
+  assert.deepEqual(weekDays(1), [3, 9]);
+  assert.equal(WEEK, 1);
+  assert.equal(new Date(Date.UTC(2026, 10, 30)).getUTCDay(), 1);
+});
+
+test("a tour is checked: eighteen holes' worth of strokes, this week", () => {
+  const ok = { id: id(1), n: "ace", week: WEEK, st: 70 };
+  assert.deepEqual(parseSubmit(ok, NOW, "weekly").entry, {
+    id: id(1),
+    n: "ACE",
+    week: WEEK,
+    st: 70,
+  });
+  assert.match(parseSubmit({ ...ok, st: 17 }, NOW, "weekly").error, /strokes/);
+  assert.match(parseSubmit({ ...ok, st: 145 }, NOW, "weekly").error, /strokes/);
+  assert.match(
+    parseSubmit({ ...ok, week: WEEK + 2 }, NOW, "weekly").error,
+    /closed/,
+  );
+  assert.ok(parseSubmit({ ...ok, week: WEEK - 1 }, NOW, "weekly").entry);
+});
+
+test("the week's best round stands; a worse one only renames", () => {
+  const b = fresh("weekly");
+  b.submit({ id: id(1), n: "AAA", week: WEEK, st: 80 }, 1);
+  b.submit({ id: id(2), n: "BBB", week: WEEK, st: 75 }, 2);
+  let r = b.submit({ id: id(1), n: "AAA", week: WEEK, st: 72 }, 3);
+  assert.deepEqual(r.top, [
+    { n: "AAA", st: 72 },
+    { n: "BBB", st: 75 },
+  ]);
+  assert.equal(r.me.rank, 1);
+  r = b.submit({ id: id(1), n: "ZED", week: WEEK, st: 90 }, 4);
+  assert.deepEqual(r.top[0], { n: "ZED", st: 72 });
+  assert.equal(r.total, 2);
+});
+
+test("a tie on the week goes to whoever reached it first", () => {
+  const b = fresh("weekly");
+  b.submit({ id: id(1), n: "AAA", week: WEEK, st: 80 }, 1);
+  b.submit({ id: id(2), n: "BBB", week: WEEK, st: 74 }, 2);
+  // AAA's round of 74 comes later than BBB's, so it ranks behind.
+  b.submit({ id: id(1), n: "AAA", week: WEEK, st: 74 }, 3);
+  const r = b.read(WEEK, id(1));
+  assert.deepEqual(
+    r.top.map((e) => e.n),
+    ["BBB", "AAA"],
+  );
+  assert.equal(r.me.rank, 2);
+});
+
+test("the weekly board keeps its own table, and a month of weeks", () => {
+  const db = new DatabaseSync(":memory:");
+  const q = (sql, ...binds) => db.prepare(sql).all(...binds);
+  const daily = makeBoard(q),
+    weekly = makeBoard(q, "weekly");
+  daily.submit({ id: id(1), n: "AAA", day: DAY, st: 30 }, 1);
+  weekly.submit(
+    { id: id(1), n: "AAA", week: WEEK - KEEP_WEEKS - 1, st: 80 },
+    1,
+  );
+  weekly.submit({ id: id(2), n: "BBB", week: WEEK, st: 70 }, 2);
+  assert.equal(daily.read(DAY).total, 1);
+  assert.equal(weekly.read(WEEK).total, 1);
+  assert.equal(weekly.read(WEEK - KEEP_WEEKS - 1).total, 0);
+  assert.ok(!JSON.stringify(weekly.read(WEEK, id(2))).includes(id(2)));
 });

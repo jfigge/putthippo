@@ -95,6 +95,11 @@ export const sfx = {
     noise(0.05, { vol: 0.2 + power * 0.2, freq: 2600, q: 2 });
   },
   wall: () => tone(220, 0.08, { type: "square", vol: 0.12, slide: 0.7 }),
+  // One ball off another: a hard little click.
+  ball: () => {
+    tone(1800, 0.03, { type: "triangle", vol: 0.3 });
+    noise(0.03, { vol: 0.18, freq: 3200, q: 3 });
+  },
   bumper: () => tone(520, 0.22, { type: "sine", vol: 0.3, slide: 1.9 }),
   spinner: () => noise(0.09, { vol: 0.25, freq: 700, q: 3 }),
   cup: () => {

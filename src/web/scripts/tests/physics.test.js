@@ -211,7 +211,7 @@ test("a door swallows the ball and its exit gives it back", () => {
     assert.ok(r.went, "into the door");
     assert.ok(r.hits.includes("in"));
     if (d.exit.kind === "onward") {
-      const back = STRUCT_BACK + 0.2;
+      const back = STRUCT_BACK + 0.1; // clear of the wall
       const ax = (r.came.x - st.x) * st.dir[0] + (r.came.z - st.z) * st.dir[1];
       assert.ok(ax > back, "out of the back wall");
       assert.ok(r.hits.includes("out"));

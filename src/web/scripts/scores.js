@@ -20,12 +20,14 @@
 // scores.js — what the game keeps on the device, and the daily board's client.
 //
 // Kept in localStorage under one key: the player's random id (made once with
-// crypto, never shown, and sent only to the daily board), their initials and
-// room name, the settings, and one line per day they have finished Today's
-// course. The first round of a day is the one that counts, as in Wordle:
-// play it again for fun, but the board and the streak keep the first.
+// crypto, never shown, and sent only to the boards), their initials and
+// room name, the settings, one line per day they have finished Today's
+// course, and one per week of the weekly tour. The first round of a day is
+// the one that counts, as in Wordle: play it again for fun, but the board
+// and the streak keep the first. The weekly tour is the other way about:
+// play it as often as you like, and your best round of the week counts.
 //
-// The daily board lives on the match server (server/board.js). A score that
+// The boards live on the match server (server/board.js). A score that
 // cannot be sent yet (offline, or no initials) waits here and goes with the
 // next try.
 
@@ -46,6 +48,7 @@ function load(ls) {
 export function makeStore(ls = safeStorage()) {
   const s = load(ls);
   s.days ||= {};
+  s.weeks ||= {};
   s.opt ||= {};
   s.pending ||= [];
   s.initials ||= "";
@@ -108,6 +111,27 @@ export function recordDaily(store, day, round) {
   return true;
 }
 
+// A weekly tour, finished: the week's best is kept, and sent if it is a new
+// best. True if it was.
+export function recordWeekly(store, week, round) {
+  const { s, save } = store;
+  const st = round.holes.reduce((n, h) => n + h.strokes, 0);
+  const par = round.holes.reduce((n, h) => n + h.par, 0);
+  const was = s.weeks[week];
+  const best = !was || st < was.st;
+  s.weeks[week] = {
+    st: best ? st : was.st,
+    par,
+    rounds: (was?.rounds || 0) + 1,
+  };
+  if (best) {
+    s.pending = s.pending.filter((p) => p.week !== week);
+    s.pending.push({ week, st });
+  }
+  save();
+  return best;
+}
+
 // Days in a row with Today's course finished, counting back from today (or
 // from yesterday, if today's is still to play).
 export function streak(store, today) {
@@ -121,45 +145,52 @@ export function streak(store, today) {
   return n;
 }
 
-// ── The daily board ──────────────────────────────────────────────────────────
+// ── The boards ───────────────────────────────────────────────────────────────
 
 export function boardBase(url = serverUrl()) {
   return url ? url.replace(/^ws/, "http") : null;
 }
 
+// A day's board, or with kind "weekly" a week's.
 export async function readBoard(
   store,
-  day,
-  { fetch: f = globalThis.fetch } = {},
+  at,
+  { fetch: f = globalThis.fetch, kind = "daily", base = boardBase() } = {},
 ) {
-  const base = boardBase();
   if (!base) return null;
-  const res = await f(`${base}/board/daily?day=${day}&id=${store.s.id}`);
+  const key = kind === "weekly" ? "week" : "day";
+  const res = await f(`${base}/board/${kind}?${key}=${at}&id=${store.s.id}`);
   if (!res.ok) throw new Error(`board ${res.status}`);
   return res.json();
 }
 
-// Send whatever is waiting. Quiet: a failure leaves it waiting.
+// Send whatever is waiting, daily and weekly. Quiet: a failure leaves it
+// waiting. Returns the last answer from the `kind` board, which is that
+// board as it now stands.
 export async function flushPending(
   store,
-  { fetch: f = globalThis.fetch } = {},
+  { fetch: f = globalThis.fetch, kind = "daily", base = boardBase() } = {},
 ) {
-  const base = boardBase();
   const { s, save } = store;
   if (!base || !s.initials || !s.pending.length) return null;
   let last = null;
   for (const p of [...s.pending]) {
+    const weekly = p.week !== undefined;
     try {
-      const res = await f(`${base}/board/daily`, {
+      const res = await f(`${base}/board/${weekly ? "weekly" : "daily"}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id: s.id, n: s.initials, day: p.day, st: p.st }),
+        body: JSON.stringify(
+          weekly
+            ? { id: s.id, n: s.initials, week: p.week, st: p.st }
+            : { id: s.id, n: s.initials, day: p.day, st: p.st },
+        ),
       });
       if (res.ok || res.status === 400) {
         // Sent, or refused for good (a day too old to count): either way, done.
         s.pending = s.pending.filter((q) => q !== p);
         save();
-        if (res.ok) last = await res.json();
+        if (res.ok && weekly === (kind === "weekly")) last = await res.json();
       }
     } catch {
       break;

@@ -31,11 +31,11 @@
 // scene.js builds the meshes. Neither may draw randomness of its own.
 
 import { mulberry32, hash } from "./rng.js";
-import { TILE, STEP_H, WALL_R, CUP_R, BALL_R } from "./constants.js";
+import { TILE, STEP_H, WALL_R, BALL_R } from "./constants.js";
 
 // ── Structures and bridges ───────────────────────────────────────────────────
 // A structure stands across a straight tile, rail to rail, so the only way
-// on is through one of its doors. Each door is the cup's width and leads to
+// on is through one of its doors. Each door is a few balls wide and leads to
 // one exit: out of the back wall (onwards) or out of a drain pipe in the
 // rail of an earlier tile (back you go). Which door goes where is the
 // player's to find out. A bridge is a narrow plank deck across a gap between
@@ -43,10 +43,10 @@ import { TILE, STEP_H, WALL_R, CUP_R, BALL_R } from "./constants.js";
 // steer the ball onto it, and a ball that rolls off the side has fallen
 // (a stroke, and back where it was putted from). It may climb or drop a
 // level on the way, or arch a little if it doesn't.
-export const DOOR_W = CUP_R * 2;
+export const DOOR_W = 0.62; // about 6 in, three and a half balls
 export const STRUCT_FRONT = -0.8; // the door wall, along the lane from the tile centre
 export const STRUCT_BACK = 0.8;
-export const FACE_R = 0.06; // the walls' collision thickness
+export const FACE_R = 0.04; // the walls' collision thickness
 export const BRIDGE = { half: 0.6, span: 1.3, hump: 0.3 };
 const KINDS = {
   windmill: { doors: [[0], [-1.2, 0, 1.2]] },
@@ -130,17 +130,21 @@ const NAMES_B = [
 // The seed of hole `index` of the round seeded `seed`.
 export const holeSeed = (seed, index) => hash(`${seed >>> 0}:${index}`);
 
-// A whole round: `holes` holes, each harder than the last.
-export function makeRound(seed, holes) {
+// A whole round: `holes` holes, each harder than the last. Tier 1 is the
+// weekly tour: every hole laid out as if it were well into a round (longer,
+// turnier, more in the way), building to the hardest by the last.
+export function makeRound(seed, holes, tier = 0) {
   const list = [];
   for (let i = 0; i < holes; i++)
-    list.push(makeHole(holeSeed(seed, i), i, holes));
+    list.push(makeHole(holeSeed(seed, i), i, holes, tier));
   return list;
 }
 
-export function makeHole(seed, index = 0, total = 9) {
+export function makeHole(seed, index = 0, total = 9, tier = 0) {
   const r = mulberry32(seed);
-  const d = total > 1 ? index / (total - 1) : 0.5; // how far into the round
+  // How far into the round, 0…1: the difficulty everything below scales by.
+  const at = total > 1 ? index / (total - 1) : 0.5;
+  const d = tier ? 0.35 + 0.65 * at : at;
   // Now and then a blimp hole: a loop round the blimp's pond (blimpLoop).
   const loop = d > 0.15 && r.chance(0.3) ? blimpLoop(r) : null;
   const path = loop ? loop.path : walk(r, d);
@@ -218,12 +222,18 @@ export function makeHole(seed, index = 0, total = 9) {
       t.cz + dir[1] * along + cross[1] * side,
     ];
     const sp = straight(t);
-    if (sp && !loop && !structures.length && r.chance(0.2 + 0.15 * d)) {
+    if (
+      sp &&
+      !loop &&
+      !structures.length &&
+      r.chance(0.2 + 0.15 * d + (tier ? 0.1 : 0))
+    ) {
       t.feature = "structure";
       structures.push(makeStructure(r, tiles, i));
       continue;
     }
-    const roll = r.next();
+    // The tour leaves fewer tiles bare, and leans to gates, sand and water.
+    const roll = tier ? 0.2 + 0.8 * r.next() : r.next();
     const movingOk = sp && (d >= 0.3 || moving === 0);
     const f =
       roll < 0.34 - 0.18 * d
@@ -250,7 +260,7 @@ export function makeHole(seed, index = 0, total = 9) {
       for (let k = 0; k < n; k++) {
         const [a, s] = spots.splice(r.int(0, spots.length - 1), 1)[0];
         const [x, z] = at(a, s);
-        bumpers.push({ x, z, r: 0.32 });
+        bumpers.push({ x, z, r: 0.22 });
       }
     } else if (f === "spinner") {
       moving++;
@@ -259,11 +269,11 @@ export function makeHole(seed, index = 0, total = 9) {
         x,
         z,
         half: 1.55,
-        r: 0.12,
+        r: 0.07,
         w: r.range(1.0, 1.8) * (r.chance(0.5) ? 1 : -1),
         phase: r.range(0, Math.PI * 2),
       });
-      bumpers.push({ x, z, r: 0.24, hub: true });
+      bumpers.push({ x, z, r: 0.16, hub: true });
     } else if (f === "gate") {
       moving++;
       const [x, z] = at(r.range(-0.4, 0.4), 0);
@@ -272,7 +282,7 @@ export function makeHole(seed, index = 0, total = 9) {
         z,
         axis: cross,
         half: 0.9,
-        r: 0.22,
+        r: 0.12,
         amp: 0.72,
         w: r.range(1.2, 2.2),
         phase: r.range(0, Math.PI * 2),
@@ -323,7 +333,7 @@ export function makeHole(seed, index = 0, total = 9) {
     2,
     Math.min(
       5,
-      2 + (turns >= 1) + (turns >= 3) + (hazards >= 2) + (tiles.length >= 8),
+      2 + (turns >= 2) + (turns >= 5) + (hazards >= 2) + (tiles.length >= 11),
     ),
   );
 
@@ -352,10 +362,12 @@ export function makeHole(seed, index = 0, total = 9) {
 }
 
 // A non-crossing walk from the tee, which also never runs alongside itself,
-// so every rail belongs to one tile. Longer, and turnier, later in a round.
+// so every rail belongs to one tile. Longer, and turnier, later in a round:
+// 7–9 tiles on the first hole and 9–13 on the last, about 20 to 40 ft of
+// real mini golf.
 function walk(r, d) {
-  const lo = 4 + Math.round(d * 2),
-    hi = 6 + Math.round(d * 3);
+  const lo = 7 + Math.round(d * 2),
+    hi = 9 + Math.round(d * 4);
   for (let attempt = 0; attempt < 200; attempt++) {
     const n = r.int(lo, hi);
     const path = [[0, 0]];
@@ -388,11 +400,7 @@ function walk(r, d) {
     }
     if (ok) return path;
   }
-  return [
-    [0, 0],
-    [0, -1],
-    [0, -2],
-  ];
+  return Array.from({ length: lo }, (_, i) => [0, -i]);
 }
 
 // A blimp hole. Up a straight leg to a corner, where the blimp's ramp sits
@@ -409,8 +417,8 @@ function walk(r, d) {
 //           |
 //          tee
 function blimpLoop(r) {
-  const a = r.int(2, 3),
-    c = a === 2 ? r.int(2, 3) : 2,
+  const a = r.int(3, 4),
+    c = r.int(2, 4 - (a - 3)),
     s = r.chance(0.5) ? 1 : -1;
   const path = [];
   for (let k = 0; k < a; k++) path.push([0, -k]);
@@ -711,13 +719,18 @@ function scenery(r, hole) {
   }
   const pad = TILE * 3;
   const out = [];
-  for (let k = 0; k < 90 && out.length < 34; k++) {
+  // More of it round a longer hole; and none just behind the tee, where the
+  // camera stands for the first putt.
+  const most = 20 + hole.tiles.length * 2;
+  for (let k = 0; k < most * 3 && out.length < most; k++) {
     const x = r.range(minX - pad, maxX + pad),
       z = r.range(minZ - pad, maxZ + pad);
-    const near = hole.tiles.some(
-      (t) =>
-        Math.abs(t.cx - x) < TILE * 1.05 && Math.abs(t.cz - z) < TILE * 1.05,
-    );
+    const near =
+      Math.hypot(x - hole.tee.x, z - hole.tee.z) < TILE * 2.2 ||
+      hole.tiles.some(
+        (t) =>
+          Math.abs(t.cx - x) < TILE * 1.05 && Math.abs(t.cz - z) < TILE * 1.05,
+      );
     if (near) continue;
     const roll = r.next();
     out.push({

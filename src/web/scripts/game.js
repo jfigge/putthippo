@@ -38,12 +38,12 @@ import {
   HOLES_DAILY,
   GHOST_COLOR,
   PLAYER_COLORS,
-  TILE,
 } from "./constants.js";
 import { makeRound, heightAt, tileAt, blimpAt } from "./course.js";
-import { strike, step, quantise, ballAt } from "./physics.js";
+import { strike, step, quantise, ballAt, bodyOf } from "./physics.js";
 import { makeScene } from "./scene.js";
-import { dayNumber, daySeed, dayFromQuery } from "./daily.js";
+import { holeBox, overheadView } from "./overview.js";
+import { dayNumber, daySeed, dayFromQuery, weekOf, weekSeed } from "./daily.js";
 import { freshSeed } from "./rng.js";
 import {
   card,
@@ -58,6 +58,7 @@ import {
 import {
   makeStore,
   recordDaily,
+  recordWeekly,
   streak,
   readBoard,
   flushPending,
@@ -67,11 +68,33 @@ import {
 import { initAudio, sfx, setMuted, isMuted } from "./audio.js";
 import { bindAbout } from "./about.js";
 import { makeLobby } from "./net/lobby.js";
+import { makeLockstep, INPUT_DELAY } from "./net/lockstep.js";
+import { QUICK_CHAT } from "./flags.js";
+import {
+  QUICK_CHAT_MESSAGES,
+  chatText,
+  CHAT_SHOW_MS,
+  CHAT_GAP_MS,
+} from "./chat.js";
 
-const PULL_LEN = 4.5; // a drag this far back from the ball is a full putt
-const CAM_DIST = 6.8;
+// The pull is measured on the felt, in course units, not on the screen: so
+// once the view widens the same finger movement covers more of the course,
+// and gives more power. This far back is a full putt; further, the pull
+// (and the view) can go on, but the power stays at its most.
+const PULL_LEN = 3.6;
+// Pulling back to the screen's edge, on a phone: a finger held within
+// EDGE_PX of it widens the view, ZOOM_RATE a second (by e^rate), up to
+// ZOOM_MAX, so the pull can keep growing. Off the edge the view holds.
+const EDGE_PX = 28;
+const ZOOM_RATE = 0.7;
+const ZOOM_MAX = 4;
+// The chase camera, close enough that a real-sized ball still reads.
+const CAM_DIST = 4.4;
+const CAM_H = 2.5;
+const LOOK_AHEAD = 1.6;
 const HOLE_PAUSE_MS = 1900; // between the drop and the next hole, alone
 const BETWEEN_MS = 3600; // the hole's standings, in a room
+const BETWEEN_TICKS = Math.round(BETWEEN_MS / 1000 / DT);
 
 const env = import.meta.env || {};
 
@@ -90,12 +113,14 @@ export function boot({ createRenderer, w = window }) {
   const view = makeScene(renderer);
 
   const today = dayFromQuery(w.location, env.DEV) ?? dayNumber();
+  const thisWeek = weekOf(today);
+  const WEEKLY_HOLES = 18;
   let challenge = challengeFrom(w.location);
 
   // ── State ──────────────────────────────────────────────────────────────────
   const G = {
-    mode: null, // "daily" | "free" | "challenge" | "room"
-    round: null, // {day, seed, holes: [hole…]}
+    mode: null, // "daily" | "weekly" | "free" | "challenge" | "room"
+    round: null, // {day, seed, week, holes: [hole…]}
     results: [], // per hole: {par, strokes, shots}
     hi: 0,
     hole: null,
@@ -110,16 +135,27 @@ export function boot({ createRenderer, w = window }) {
     phase: "idle", // "aim" | "roll" | "done" | "between" | "over" | "idle"
     paused: false,
     aimA: 0,
-    power: 0,
+    power: 0, // 0…1, what the putt will be struck with
+    pull: 0, // how far back the pull is, in course units: past PULL_LEN too
     ghost: null,
     others: new Map(), // seat → {name, color, mesh, ball, putt, strokes, done, results}
+    // A room's hole, in lockstep (net/lockstep.js): the world every machine
+    // steps, the room tick the hole started at, and the authority's
+    // bookkeeping.
+    ls: null,
+    out: 0, // my ball, in a room: 1 holed, 2 picked up
+    room: null, // {startAt, fixedAt, quietAt, nextH, nextAt, wait}
     yaw: -Math.PI / 2,
     yawTo: -Math.PI / 2,
-    camH: 4.2,
+    camH: CAM_H,
     camDist: CAM_DIST,
+    zoom: 1, // the view widened by a pull at the screen's edge
     overhead: false,
     timers: [],
   };
+
+  // Quick chat said in a room, still showing: seat → {el, text, until}.
+  const said = new Map();
 
   const later = (fn, ms) => G.timers.push(w.setTimeout(fn, ms));
   const clearTimers = () => {
@@ -170,13 +206,20 @@ export function boot({ createRenderer, w = window }) {
       ? `You went round in ${done.st} (${toPar(done.st, done.par)}). Play it again for fun.`
       : "Nine new holes, the same for everyone.";
     $("streak").textContent = streak(store, today);
+    const wk = store.s.weeks[thisWeek];
+    $("wNum").textContent = `#${thisWeek}`;
+    $("wSub").textContent = wk
+      ? `Your best this week: ${wk.st} (${toPar(wk.st, wk.par)}). Go again?`
+      : "Eighteen harder holes, new each Monday. Your best round counts.";
     if (challenge) {
       const st = challenge.holes.reduce((n, h) => n + holeStrokes(h), 0);
       $("bChallenge").classList.remove("hidden");
       $("chTitle").textContent = `Beat ${challenge.name}: ${st}`;
       $("chSub").textContent = challenge.day
         ? `on course #${challenge.day}, against their ball.`
-        : `on course ${seedCode(challenge.seed)}, against their ball.`;
+        : challenge.week
+          ? `on weekly tour #${challenge.week}, against their ball.`
+          : `on course ${seedCode(challenge.seed)}, against their ball.`;
     } else $("bChallenge").classList.add("hidden");
     showIdleHole();
   }
@@ -194,25 +237,33 @@ export function boot({ createRenderer, w = window }) {
   // ── Starting rounds ────────────────────────────────────────────────────────
   function startRound(
     mode,
-    { day = null, seed = null, holes = HOLES_DAILY } = {},
+    { day = null, seed = null, week = null, holes = HOLES_DAILY, t = 0 } = {},
   ) {
     initAudio();
     clearTimers();
     endRound();
     G.mode = mode;
-    const s = day ? daySeed(day) : seed >>> 0;
-    G.round = { day, seed: day ? null : s, holes: makeRound(s, holes) };
+    const s = day ? daySeed(day) : week ? weekSeed(week) : seed >>> 0;
+    G.round = {
+      day,
+      week,
+      seed: day || week ? null : s,
+      holes: makeRound(s, holes, week ? 1 : 0),
+    };
     G.results = [];
     showOnly(null);
     hud(true);
     $("hOf").textContent = `/ ${holes}`;
+    G.room = null;
     if (mode === "room") {
       for (const seat of lobby.order()) {
         if (seat === lobby.seat()) continue;
         const p = lobby.players.get(seat);
         if (p) addOther(seat, p);
       }
+      G.room = { startAt: t };
     }
+    $("bChat").classList.toggle("hidden", !(QUICK_CHAT && mode === "room"));
     startHole(0);
   }
 
@@ -225,13 +276,14 @@ export function boot({ createRenderer, w = window }) {
       putt: null,
       strokes: 0,
       done: false,
-      pending: {},
+      out: 0,
       results: [],
     });
   }
 
   function endRound() {
     G.putt = null;
+    G.ls = null;
     view.removeBall(G.mesh);
     G.mesh = null;
     if (G.ghost) view.removeBall(G.ghost.mesh);
@@ -239,7 +291,12 @@ export function boot({ createRenderer, w = window }) {
     for (const o of G.others.values()) view.removeBall(o.mesh);
     G.others.clear();
     view.hideAim();
+    view.hideMark();
     $("power").classList.add("hidden");
+    $("bChat").classList.add("hidden");
+    $("chatBar").classList.add("hidden");
+    for (const b of said.values()) b.el.remove();
+    said.clear();
     $("others").classList.add("hidden");
   }
 
@@ -252,10 +309,12 @@ export function boot({ createRenderer, w = window }) {
     G.strokes = 0;
     G.shots = [];
     G.putt = null;
+    G.out = 0;
     G.ball = ballAt(h.tee.x, h.tee.z);
     view.removeBall(G.mesh);
     G.mesh = view.makeBall(0xffffff);
     G.overhead = store.s.opt.view === "overhead";
+    G.zoom = 1;
     $("bView").classList.toggle("on", G.overhead);
 
     if (G.ghost) view.removeBall(G.ghost.mesh);
@@ -281,8 +340,23 @@ export function boot({ createRenderer, w = window }) {
       o.putt = null;
       o.strokes = 0;
       o.done = false;
-      const p = o.pending[i];
-      if (p) applyRest(o, p);
+      o.out = 0;
+    }
+    if (G.mode === "room") {
+      // Every ball in the room on the course at once, each at its own spot
+      // on the tee, stepped together.
+      const seats = [lobby.seat(), ...G.others.keys()];
+      const spots = teeSpots(h, seats);
+      G.ls = makeLockstep(h, spots);
+      G.ball = ballAt(...spotOf(spots, lobby.seat()));
+      for (const [seat, o] of G.others) o.ball = ballAt(...spotOf(spots, seat));
+      Object.assign(G.room, {
+        fixedAt: -1,
+        quietAt: null,
+        nextH: null,
+        nextAt: null,
+        wait: -1,
+      });
     }
     hudUpdate();
     msg(`Hole ${i + 1} · Par ${h.par}`, h.name, 1800);
@@ -326,9 +400,6 @@ export function boot({ createRenderer, w = window }) {
   function putt(angle, power) {
     if (G.phase !== "aim" || G.paused) return;
     const shot = quantise(angle, power);
-    G.cur = { a: shot.a, p: shot.p, k: G.k };
-    G.putt = strike(G.hole, G.ball, shot, G.k);
-    G.strokes++;
     G.phase = "roll";
     view.hideAim();
     $("power").classList.add("hidden");
@@ -337,16 +408,18 @@ export function boot({ createRenderer, w = window }) {
       store.s.opt.taught = true;
       store.save();
     }
-    if (G.mode === "room")
-      lobby.send({
-        k: "shot",
-        h: G.hi,
-        a: shot.a,
-        p: shot.p,
-        t: G.k,
-        x: G.ball.x,
-        z: G.ball.z,
-      });
+    if (G.mode === "room") {
+      // Struck a moment from now, here and everywhere (lockstep.js).
+      const t = G.ls.world.k + INPUT_DELAY;
+      G.cur = { a: shot.a, p: shot.p, k: t };
+      G.ls.shot(lobby.seat(), shot.a, shot.p, t);
+      G.room.wait = t;
+      lobby.send({ k: "shot", h: G.hi, a: shot.a, p: shot.p, t });
+    } else {
+      G.cur = { a: shot.a, p: shot.p, k: G.k };
+      G.putt = strike(G.hole, G.ball, shot, G.k);
+      G.strokes++;
+    }
     hudUpdate();
   }
 
@@ -387,12 +460,11 @@ export function boot({ createRenderer, w = window }) {
         `${MAX_STROKES} strokes is the most a hole counts`,
         1800,
       );
-      later(finishHole, HOLE_PAUSE_MS);
+      if (G.mode !== "room") later(finishHole, HOLE_PAUSE_MS);
       G.phase = "done";
     } else beginAim();
-    if (G.mode === "room")
-      lobby.send({ k: "rest", h: G.hi, x: p.x, z: p.z, f, s: G.strokes, done });
     hudUpdate();
+    return done;
   }
 
   function holedOut() {
@@ -423,13 +495,13 @@ export function boot({ createRenderer, w = window }) {
       1800,
       d < 0,
     );
-    later(finishHole, HOLE_PAUSE_MS);
+    // In a room the hole ends when the authority says so (roomFrame).
+    if (G.mode !== "room") later(finishHole, HOLE_PAUSE_MS);
   }
 
   function finishHole() {
     G.results[G.hi] = { par: G.hole.par, strokes: G.strokes, shots: G.shots };
     hudUpdate();
-    if (G.mode === "room") return checkRoomHole();
     nextHole();
   }
 
@@ -438,34 +510,42 @@ export function boot({ createRenderer, w = window }) {
     else roundOver();
   }
 
-  // ── A room: everyone putts at once; a hole ends when all have finished ─────
+  // ── A room: everyone putts at once, in lockstep ───────────────────────────
+  //
+  // Every machine steps every ball (net/lockstep.js) on the room's clock;
+  // what arrives here is each putt (to be struck at its tick), and from the
+  // authority — the organiser — where the balls stopped and when the next
+  // hole starts.
   function onGame(from, m) {
-    const o = G.others.get(from);
-    if (!o || G.mode !== "room") return;
+    if (m.k === "chat") return heardChat(from, m);
+    if (G.mode !== "room" || !G.ls) return;
+    const boss = from === lobby.organiser();
     if (m.k === "shot") {
-      if (m.h !== G.hi || G.phase === "between") return;
-      const shot = { a: Number(m.a), p: Number(m.p) };
-      if (![shot.a, shot.p, m.t, m.x, m.z].every(Number.isFinite)) return;
-      o.ball = ballAt(m.x, m.z);
-      o.putt = strike(G.hole, o.ball, shot, m.t);
-    } else if (m.k === "rest") {
-      if (![m.x, m.z, m.s].every(Number.isFinite)) return;
-      o.pending[m.h] = m;
-      if (m.done) o.results[m.h] = { strokes: Math.min(MAX_STROKES, m.s) };
-      if (m.h === G.hi) {
-        applyRest(o, m);
-        if (m.f === "w") sfx.water();
-        checkRoomHole();
-      }
-      hudUpdate();
+      if (!G.others.has(from) || m.h !== G.hi) return;
+      const a = Number(m.a),
+        p = Number(m.p);
+      if (![a, p].every(Number.isFinite) || !Number.isInteger(m.t)) return;
+      G.ls.shot(from, a, p, m.t);
+    } else if (m.k === "fix" && boss) {
+      if (m.h !== G.hi || !Number.isInteger(m.t) || !Array.isArray(m.b)) return;
+      const list = m.b.filter(
+        (r) =>
+          Array.isArray(r) &&
+          r.length === 5 &&
+          r.every(Number.isFinite) &&
+          [0, 1, 2].includes(r[4]),
+      );
+      G.ls.fix(m.t, list);
+      G.room.fixedAt = Math.max(G.room.fixedAt, m.t);
+    } else if (m.k === "next" && boss) {
+      if (m.h !== G.hi + 1 || !Number.isInteger(m.t)) return;
+      const scores = new Map(
+        (Array.isArray(m.s) ? m.s : [])
+          .filter((r) => Array.isArray(r) && r.every(Number.isInteger))
+          .map(([seat, st]) => [seat, st]),
+      );
+      nextAt(m.h, m.t, scores);
     }
-  }
-
-  function applyRest(o, m) {
-    o.putt = null;
-    o.ball = ballAt(m.x, m.z);
-    o.strokes = Math.min(MAX_STROKES, m.s);
-    o.done = !!m.done;
   }
 
   function onLeft(seat) {
@@ -473,28 +553,178 @@ export function boot({ createRenderer, w = window }) {
     if (!o) return;
     view.removeBall(o.mesh);
     G.others.delete(seat);
+    G.ls?.remove(seat);
     msg(`${o.name} left`, "", 1400);
-    if (G.mode === "room") checkRoomHole();
     hudUpdate();
   }
 
-  function checkRoomHole() {
-    if (G.phase === "between" || G.phase === "over") return;
-    if (!G.results[G.hi]) return;
-    for (const o of G.others.values()) if (!o.results[G.hi]) return;
+  // Each seat's spot on the tee, side by side across the lane, so no two
+  // balls start touching.
+  function teeSpots(h, seats) {
+    const t0 = h.tiles[0];
+    const cr = [-t0.outDir[1], t0.outDir[0]];
+    const sorted = [...seats].sort((a, b) => a - b);
+    const gap = Math.min(0.4, 2.8 / Math.max(1, sorted.length - 1));
+    return sorted.map((seat, i) => {
+      const c = (i - (sorted.length - 1) / 2) * gap;
+      return { seat, x: h.tee.x + cr[0] * c, z: h.tee.z + cr[1] * c };
+    });
+  }
+  const spotOf = (spots, seat) => {
+    const s = spots.find((p) => p.seat === seat);
+    return [s.x, s.z];
+  };
+
+  // A room's frame: the world played on to the room's clock, the balls read
+  // back out of it, and (on the authority) the fixes and the next hole.
+  function roomFrame() {
+    const R = G.room;
+    const now = lobby.tick();
+    if (G.phase === "between") {
+      if (R.nextAt !== null && now >= R.nextAt) {
+        showOnly(null);
+        if (R.nextH < G.round.holes.length) {
+          R.startAt = R.nextAt;
+          startHole(R.nextH);
+        } else roundOver();
+      }
+      return;
+    }
+    const events = G.ls.advanceTo(now - R.startAt);
+    G.k = Math.max(0, G.ls.world.k);
+    const me = bodyOf(G.ls.world, lobby.seat());
+    for (const e of events) roomEvent(e, me);
+    readWorld(me);
+    if (lobby.isOrganiser()) authority();
+  }
+
+  function roomEvent(e, me) {
+    const mine = e.seat === me.seat;
+    if (e.hits) {
+      for (const h of e.hits)
+        if (mine || h === "ball" || h === "cannon") (sfx[h] || sfx.wall)();
+      const b = bodyOf(G.ls.world, e.seat);
+      if (e.hits.includes("cannon")) cannonFired(b, mine);
+      if (mine && e.hits.includes("pipe"))
+        msg("Back you go!", "that door leads backwards", 1500);
+      if (mine && e.hits.includes("aboard"))
+        msg("All aboard!", "next stop: the far side", 1600, true);
+      return;
+    }
+    if (!mine) {
+      if (e.result === "water") sfx.water();
+      return;
+    }
+    // My ball has come to rest: after my putt, or knocked by another.
+    const p = { result: e.result, x: me.x, z: me.z };
+    if (e.byShot) {
+      G.strokes = me.strokes - (e.result === "water" || e.result === "fell");
+      settled(p);
+      G.strokes = me.strokes;
+      if (me.out === 2) G.strokes = MAX_STROKES;
+    } else if (e.result === "cup") {
+      G.strokes = me.strokes;
+      msg("Knocked in!", "someone else's ball did it for you", 1800, true);
+      sfx.cup();
+      G.phase = "done";
+    } else if (e.result === "water" || e.result === "fell") {
+      msg("Knocked in the water!", "back where it lay, no stroke", 1500);
+      sfx.water();
+    }
+    hudUpdate();
+  }
+
+  // The balls where the world has them.
+  function readWorld(me) {
+    G.ball = ballAt(me.x, me.z);
+    G.putt = me.done ? null : me;
+    G.strokes = me.strokes;
+    G.out = me.out;
+    // Knocked while aiming: wait for it to stop; then aim again.
+    if (G.phase === "aim" && !me.done) G.phase = "roll";
+    else if (
+      G.phase === "roll" &&
+      me.done &&
+      !me.out &&
+      G.ls.world.k > G.room.wait
+    )
+      beginAim();
+    // Out without our hearing it come to rest (a late putt replayed), or by
+    // the authority's word.
+    if (me.out && G.phase !== "done" && G.phase !== "over") {
+      if (me.out === 1) holedOut();
+      G.phase = "done";
+      view.hideAim();
+    }
+    for (const [seat, o] of G.others) {
+      const b = bodyOf(G.ls.world, seat);
+      if (!b) continue;
+      o.ball = ballAt(b.x, b.z);
+      o.putt = b.done ? null : b;
+      if (o.strokes !== b.strokes || o.out !== b.out) {
+        o.strokes = b.strokes;
+        o.out = b.out;
+        o.done = !!b.out;
+        hudUpdate();
+      }
+    }
+  }
+
+  // The authority: once every ball has stopped (and stayed stopped long
+  // enough for a late putt to have arrived), where they are; once every
+  // ball is out, when the next hole starts.
+  function authority() {
+    const R = G.room,
+      k = G.ls.world.k;
+    if (!G.ls.quiet()) {
+      R.quietAt = null;
+      return;
+    }
+    R.quietAt ??= k;
+    if (k - R.quietAt < INPUT_DELAY) return;
+    const allOut = G.ls.allOut();
+    if (R.fixedAt < G.ls.lastShot() || (allOut && R.fixedAt < 0)) {
+      const b = G.ls.fixNow();
+      R.fixedAt = k;
+      lobby.send({ k: "fix", h: G.hi, t: k, b });
+    }
+    if (allOut && R.nextH === null) {
+      const t = lobby.tick() + BETWEEN_TICKS;
+      const s = G.ls.world.balls.map((b) => [b.seat, b.strokes]);
+      lobby.send({ k: "next", h: G.hi + 1, t, s });
+      nextAt(G.hi + 1, t);
+    }
+  }
+
+  // The hole is over everywhere: its standings, and the next at room tick
+  // t. The authority's scores (seat → strokes) are the hole's; this
+  // machine's world may not have caught up with its last fix yet.
+  function nextAt(h, t, scores = new Map()) {
+    const R = G.room;
+    if (R.nextH !== null) return;
+    R.nextH = h;
+    R.nextAt = t;
+    const strokes = (seat) =>
+      Math.min(
+        MAX_STROKES,
+        scores.get(seat) ?? bodyOf(G.ls.world, seat)?.strokes ?? MAX_STROKES,
+      );
+    G.results[G.hi] = {
+      par: G.hole.par,
+      strokes: strokes(lobby.seat()),
+      shots: G.shots,
+    };
+    for (const [seat, o] of G.others)
+      o.results[G.hi] = { strokes: strokes(seat) };
     G.phase = "between";
+    view.hideAim();
     const rows = standings(G.hi + 1);
     $("bwTitle").textContent = `Hole ${G.hi + 1} · ${G.hole.name}`;
     fillBoard($("bwList"), rows, (r) => [r.hole, toPar(r.total, r.par)]);
     $("bwNote").textContent =
-      G.hi + 1 < G.round.holes.length
-        ? `Hole ${G.hi + 2} next…`
-        : "That's the round!";
-    showOnly("between");
-    later(() => {
-      showOnly(null);
-      nextHole();
-    }, BETWEEN_MS);
+      h < G.round.holes.length ? `Hole ${h + 1} next…` : "That's the round!";
+    later(() => G.phase === "between" && showOnly("between"), 900);
+    hudUpdate();
   }
 
   // Everyone's totals over the first n holes, best first.
@@ -558,6 +788,7 @@ export function boot({ createRenderer, w = window }) {
       par = sum(holes.map((h) => h.par));
     const round = {
       day: G.round.day,
+      week: G.round.week,
       seed: G.round.seed,
       name: store.s.name || store.s.initials || "A friend",
       holes,
@@ -578,9 +809,17 @@ export function boot({ createRenderer, w = window }) {
     );
 
     const isToday = G.round.day === today;
-    let first = false;
+    const isWeek = G.round.week === thisWeek && G.mode !== "room";
+    let first = false,
+      best = false;
     if (isToday && G.mode !== "room") first = recordDaily(store, today, round);
-    if (G.round.day) {
+    if (isWeek) best = recordWeekly(store, thisWeek, round);
+    if (G.round.week) {
+      $("oThirdL").textContent = "Week's best";
+      $("oThird").textContent = store.s.weeks[G.round.week]?.st ?? "–";
+      $("oTitle").textContent =
+        `Weekly tour #${G.round.week}${best ? " — a new best!" : ""}`;
+    } else if (G.round.day) {
       $("oThirdL").textContent = "Streak";
       $("oThird").textContent = streak(store, today);
       $("oTitle").textContent =
@@ -615,40 +854,60 @@ export function boot({ createRenderer, w = window }) {
         : `${lobby.organiserName()} starts the next one.`;
     } else {
       $("oAgainB").textContent = "Play again";
-      $("oAgainS").textContent =
-        isToday && !first && G.mode !== "free"
+      $("oAgainS").textContent = isWeek
+        ? "Same tour. Your best round this week counts."
+        : isToday && !first && G.mode !== "free"
           ? "Same course. Your first round is the one that counts."
           : "Same course, new try.";
     }
-    if (isToday && G.mode !== "room") showDailyBoard();
+    if (isWeek) showBoard("weekly");
+    else if (isToday && G.mode !== "room") showBoard("daily");
     later(() => {
       showOnly("over");
     }, 900);
   }
 
-  async function showDailyBoard() {
+  // The round-over screen's board: today's, or this week's.
+  let overKind = "daily";
+  async function showBoard(kind = overKind) {
+    overKind = kind;
     if (!boardBase()) return;
     $("oDaily").classList.remove("hidden");
+    $("oBoardTitle").textContent =
+      kind === "weekly" ? "This week's board" : "Today's board";
     $("oInit").classList.toggle("hidden", !!store.s.initials);
     $("oBoard").innerHTML = `<li class="none">Loading…</li>`;
     try {
-      const r = (await flushPending(store)) || (await readBoard(store, today));
-      renderBoard($("oBoard"), r);
+      renderBoard($("oBoard"), await fetchBoard(kind), kind);
     } catch {
       $("oBoard").innerHTML =
         `<li class="none">The board can't be reached right now.</li>`;
     }
   }
 
-  // Today's par, for the board's "−3"s: the server keeps strokes only.
-  const todayPar = sum(
-    makeRound(daySeed(today), HOLES_DAILY).map((h) => h.par),
-  );
+  // Send what's waiting, and the board as it now stands.
+  async function fetchBoard(kind) {
+    const at = kind === "weekly" ? thisWeek : today;
+    return (
+      (await flushPending(store, { kind })) ||
+      (await readBoard(store, at, { kind }))
+    );
+  }
 
-  function renderBoard(list, r) {
+  // Today's par and this week's, for the boards' "−3"s: the server keeps
+  // strokes only.
+  const pars = {
+    daily: sum(makeRound(daySeed(today), HOLES_DAILY).map((h) => h.par)),
+    weekly: sum(
+      makeRound(weekSeed(thisWeek), WEEKLY_HOLES, 1).map((h) => h.par),
+    ),
+  };
+
+  function renderBoard(list, r, kind = "daily") {
+    const par = pars[kind];
     list.textContent = "";
     if (!r || !r.top?.length) {
-      list.innerHTML = `<li class="none">Nobody on today's board yet.</li>`;
+      list.innerHTML = `<li class="none">Nobody on ${kind === "weekly" ? "this week's" : "today's"} board yet.</li>`;
       return;
     }
     const mine = r.me?.rank;
@@ -657,7 +916,7 @@ export function boot({ createRenderer, w = window }) {
       if (mine === i + 1) li.className = "mine";
       li.innerHTML = `<span class="rk">${i + 1}</span><span class="nm"></span><em></em><b></b>`;
       li.querySelector(".nm").textContent = e.n;
-      li.querySelector("em").textContent = toPar(e.st, todayPar);
+      li.querySelector("em").textContent = toPar(e.st, par);
       li.querySelector("b").textContent = e.st;
       list.append(li);
     });
@@ -667,7 +926,7 @@ export function boot({ createRenderer, w = window }) {
       li.className = "mine";
       li.innerHTML = `<span class="rk">${r.me.rank}</span><span class="nm"></span><em></em><b></b>`;
       li.querySelector(".nm").textContent = r.me.n;
-      li.querySelector("em").textContent = toPar(r.me.st, todayPar);
+      li.querySelector("em").textContent = toPar(r.me.st, par);
       li.querySelector("b").textContent = r.me.st;
       list.append(li);
     }
@@ -731,12 +990,13 @@ export function boot({ createRenderer, w = window }) {
         txt: G.ghost.holed ? `in ${G.ghost.strokes}` : String(G.ghost.strokes),
         done: G.ghost.holed,
       });
-    for (const o of G.others.values())
+    for (const [seat, o] of G.others)
       rows.push({
         name: o.name,
         color: o.color,
         txt: o.done ? `✓ ${o.strokes}` : String(o.strokes),
         done: o.done,
+        said: said.get(seat)?.text,
       });
     box.classList.toggle("hidden", !rows.length);
     box.textContent = "";
@@ -747,6 +1007,12 @@ export function boot({ createRenderer, w = window }) {
       d.querySelector("i").style.background = hex(r.color);
       d.querySelector("span").textContent = r.name;
       d.querySelector("b").textContent = r.txt;
+      if (r.said) {
+        const q = doc.createElement("em");
+        q.className = "said";
+        q.textContent = `“${r.said}”`;
+        d.querySelector("span").after(q);
+      }
       box.append(d);
     }
   }
@@ -770,11 +1036,11 @@ export function boot({ createRenderer, w = window }) {
     };
   }
 
-  function groundPoint(e) {
+  function groundPoint(x, y) {
     const r = canvas.getBoundingClientRect();
     ndc.set(
-      ((e.clientX - r.left) / r.width) * 2 - 1,
-      -((e.clientY - r.top) / r.height) * 2 + 1,
+      ((x - r.left) / r.width) * 2 - 1,
+      -((y - r.top) / r.height) * 2 + 1,
     );
     ray.setFromCamera(ndc, view.camera);
     plane.constant = -ballY(G.ball);
@@ -799,22 +1065,39 @@ export function boot({ createRenderer, w = window }) {
       $("power").classList.remove("hidden");
     }
   });
+  // The pull, from where the pointer is over the felt now: on every move,
+  // and every frame, since the ground under a still finger moves as the
+  // view widens.
+  function aimFromPointer() {
+    const p = groundPoint(drag.x, drag.y);
+    if (!p) return;
+    const dx = G.ball.x - p.x,
+      dz = G.ball.z - p.z;
+    G.pull = Math.hypot(dx, dz);
+    G.power = Math.min(1, G.pull / PULL_LEN);
+    if (G.pull > 0.05) G.aimA = Math.atan2(dz, dx);
+  }
+
+  // At (or past) the screen's edge?
+  function atEdge(x, y) {
+    const r = canvas.getBoundingClientRect();
+    return (
+      x <= r.left + EDGE_PX ||
+      x >= r.right - EDGE_PX ||
+      y <= r.top + EDGE_PX ||
+      y >= r.bottom - EDGE_PX
+    );
+  }
+
   canvas.addEventListener("pointermove", (e) => {
     if (!drag || drag.id !== e.pointerId) return;
     if (drag.aim) {
-      const p = groundPoint(e);
-      if (!p) return;
-      const dx = G.ball.x - p.x,
-        dz = G.ball.z - p.z;
-      const len = Math.hypot(dx, dz);
-      G.power = Math.min(1, len / PULL_LEN);
-      if (len > 0.05) G.aimA = Math.atan2(dz, dx);
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      aimFromPointer();
     } else {
       G.yawTo = G.yaw += (e.clientX - drag.x) * 0.008;
-      G.camH = Math.max(
-        1.4,
-        Math.min(11, G.camH + (e.clientY - drag.y) * 0.03),
-      );
+      G.camH = Math.max(0.9, Math.min(9, G.camH + (e.clientY - drag.y) * 0.02));
       drag.x = e.clientX;
       drag.y = e.clientY;
     }
@@ -918,7 +1201,10 @@ export function boot({ createRenderer, w = window }) {
       renderer.render(view.scene, view.camera);
       return;
     }
-    if (!G.paused) {
+    if (G.mode === "room" && G.ls) {
+      keyInput(dt);
+      roomFrame();
+    } else if (!G.paused) {
       keyInput(dt);
       G.acc += dt;
       let n = 0;
@@ -962,15 +1248,6 @@ export function boot({ createRenderer, w = window }) {
           if (s.f === "c") gh.holed = true;
           hudUpdate();
         }
-      }
-    }
-    for (const o of G.others.values()) {
-      if (!o.putt) continue;
-      step(o.putt);
-      if (o.putt.hits.includes("cannon")) cannonFired(o.putt, false);
-      if (o.putt.done) {
-        o.ball = ballAt(o.putt.x, o.putt.z);
-        o.putt = null;
       }
     }
   }
@@ -1027,21 +1304,109 @@ export function boot({ createRenderer, w = window }) {
 
   function draw(dt) {
     view.animate(G.k, time);
+    if (drag?.aim && G.phase === "aim") {
+      if (atEdge(drag.x, drag.y))
+        G.zoom = Math.min(ZOOM_MAX, G.zoom * Math.exp(ZOOM_RATE * dt));
+      aimFromPointer();
+    } else if (G.phase !== "aim" && G.zoom !== 1) {
+      // Rolling: back in to the usual view.
+      G.zoom += (1 - G.zoom) * Math.min(1, dt * 1.5);
+      if (Math.abs(G.zoom - 1) < 0.002) G.zoom = 1;
+    }
     placeBall(G.mesh, G.ball, G.putt, dt);
+    // Picked up, in a room: off the course, out of everyone's way.
+    if (G.mode === "room" && G.out === 2) G.mesh.visible = false;
     if (G.ghost) {
       placeBall(G.ghost.mesh, G.ghost.ball, G.ghost.putt, dt);
       if (G.ghost.holed) G.ghost.mesh.visible = false;
     }
     for (const o of G.others.values()) {
       placeBall(o.mesh, o.ball, o.putt, dt);
-      if (o.mesh && o.done && o.pending[G.hi]?.f === "c")
-        o.mesh.visible = false;
+      if (o.mesh && o.out) o.mesh.visible = false;
     }
+    if (G.phase === "aim" && !G.paused)
+      view.showMark(G.ball.x, ballY(G.ball) - BALL_R, G.ball.z);
+    else view.hideMark();
     if (G.phase === "aim" && (G.power > 0 || !drag)) {
       view.showAim(G.ball.x, ballY(G.ball) - BALL_R, G.ball.z, G.aimA, G.power);
-      $("powerFill").style.width = `${Math.round(G.power * 100)}%`;
+      showPower();
     } else view.hideAim();
     camera(dt);
+    placeBubbles();
+  }
+
+  // ── Quick chat ─────────────────────────────────────────────────────────────
+  // A row of set messages; a tap sends its number to the room, and it shows
+  // over the sender's ball and by their name for a moment.
+  let lastChat = -Infinity;
+  if (QUICK_CHAT) {
+    const bar = $("chatBar");
+    QUICK_CHAT_MESSAGES.forEach((text, i) => {
+      const b = doc.createElement("button");
+      b.textContent = text;
+      b.addEventListener("click", () => sendChat(i));
+      bar.append(b);
+    });
+  }
+  function sendChat(i) {
+    $("chatBar").classList.add("hidden");
+    $("bChat").classList.remove("on");
+    const now = w.performance.now();
+    if (now - lastChat < CHAT_GAP_MS || G.mode !== "room") return;
+    lastChat = now;
+    lobby.send({ k: "chat", i });
+    say(lobby.seat(), i);
+  }
+  function heardChat(from, m) {
+    if (!QUICK_CHAT || G.mode !== "room" || !G.others.has(from)) return;
+    const o = G.others.get(from);
+    const now = w.performance.now();
+    // One at a time from each player, however fast they arrive.
+    if (now - (o.chatAt ?? -Infinity) < CHAT_GAP_MS / 2) return;
+    o.chatAt = now;
+    say(from, m.i);
+  }
+  function say(seat, i) {
+    const text = chatText(i);
+    if (!text) return;
+    said.get(seat)?.el.remove();
+    const el = doc.createElement("div");
+    el.className = "bubble";
+    el.textContent = text;
+    const o = G.others.get(seat);
+    el.style.setProperty("--c", hex(o ? o.color : 0xffffff));
+    $("bubbles").append(el);
+    said.set(seat, { el, text, until: w.performance.now() + CHAT_SHOW_MS });
+    hudUpdate();
+  }
+  // Each bubble over its ball, as the ball and the camera move.
+  const over = new THREE.Vector3();
+  function placeBubbles() {
+    if (!said.size) return;
+    const now = w.performance.now();
+    const r = canvas.getBoundingClientRect();
+    for (const [seat, b] of said) {
+      if (now > b.until) {
+        b.el.remove();
+        said.delete(seat);
+        hudUpdate();
+        continue;
+      }
+      const ball = seat === lobby.seat() ? G.ball : G.others.get(seat)?.ball;
+      if (!ball) continue;
+      over.set(ball.x, ballY(ball) + 0.25, ball.z).project(view.camera);
+      const x = r.left + ((over.x + 1) / 2) * r.width,
+        y = r.top + ((1 - over.y) / 2) * r.height;
+      b.el.style.visibility = over.z < 1 ? "visible" : "hidden";
+      b.el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
+    }
+  }
+
+  function showPower() {
+    const pct = Math.round(G.power * 100);
+    $("powerFill").style.width = `${pct}%`;
+    $("powerPct").textContent = `${pct}%`;
+    $("power").classList.toggle("max", pct >= 100);
   }
 
   const look = new THREE.Vector3();
@@ -1054,9 +1419,9 @@ export function boot({ createRenderer, w = window }) {
       ? blimpAt(G.hole.blimp, target.k + target.ticks).y
       : heightAt(G.hole, target.x, target.z);
     if (G.overhead) {
-      const [cx, cz, span] = holeSpan(G.hole);
-      camPos.set(cx, span * 1.25 + 6, cz + span * 0.55 + 2);
-      look.set(cx, 0, cz);
+      const ov = overview();
+      look.fromArray(ov.look);
+      camPos.fromArray(ov.pos).sub(look).multiplyScalar(G.zoom).add(look);
     } else {
       // Ease toward the aim's direction while aiming; hold it while rolling.
       let d = G.yawTo - G.yaw;
@@ -1065,23 +1430,56 @@ export function boot({ createRenderer, w = window }) {
       const fx = Math.cos(G.yaw),
         fz = Math.sin(G.yaw);
       camPos.set(
-        target.x - fx * G.camDist,
-        ty + G.camH,
-        target.z - fz * G.camDist,
+        target.x - fx * G.camDist * G.zoom,
+        ty + G.camH * G.zoom,
+        target.z - fz * G.camDist * G.zoom,
       );
-      look.set(target.x + fx * 2.2, ty, target.z + fz * 2.2);
+      look.set(target.x + fx * LOOK_AHEAD, ty, target.z + fz * LOOK_AHEAD);
     }
     const k = Math.min(1, dt * (G.overhead ? 3 : 5));
     c.position.lerp(camPos, k);
     if (!c.userData.look) c.userData.look = look.clone();
     c.userData.look.lerp(look, k);
     c.lookAt(c.userData.look);
-    view.sun.position.set(target.x + 12, 22, target.z + 8);
-    view.sun.target.position.set(target.x, 0, target.z);
+    // Overhead, the light and the haze widen to the whole hole.
+    const box = holeBox(G.hole);
+    const [sx, sz] = G.overhead ? [box.cx, box.cz] : [target.x, target.z];
+    sunOver(sx, sz, G.overhead ? spanOf(box) / 2 + 6 : 26);
+    const far = G.overhead
+      ? overview().dist * G.zoom
+      : CAM_DIST * (G.zoom - 1) * 1.5;
+    view.scene.fog.near = 45 + far;
+    view.scene.fog.far = 110 + far;
+  }
+
+  // Where the sun shines from, and how wide its shadows reach.
+  function sunOver(x, z, half) {
+    view.sun.position.set(x + 12, 22, z + 8);
+    view.sun.target.position.set(x, 0, z);
+    const sc = view.sun.shadow.camera;
+    if (sc.right !== half) {
+      sc.left = sc.bottom = -half;
+      sc.right = sc.top = half;
+      sc.updateProjectionMatrix();
+    }
+  }
+
+  // The whole-course view of this hole on this screen, worked out once.
+  let ovCache = null;
+  function overview() {
+    const c = view.camera;
+    if (ovCache?.hole !== G.hole || ovCache.aspect !== c.aspect)
+      ovCache = {
+        hole: G.hole,
+        aspect: c.aspect,
+        v: overheadView(holeBox(G.hole), c.fov, c.aspect, G.hole.tee),
+      };
+    return ovCache.v;
   }
 
   function idleCamera() {
-    const [cx, cz, span] = holeSpan(G.hole);
+    const box = holeBox(G.hole);
+    const [cx, cz, span] = [box.cx, box.cz, spanOf(box)];
     const a = G.idleT * 0.12;
     const r = span * 0.9 + 9;
     view.camera.position.set(
@@ -1090,27 +1488,7 @@ export function boot({ createRenderer, w = window }) {
       cz + Math.sin(a) * r,
     );
     view.camera.lookAt(cx, 0, cz);
-    view.sun.position.set(cx + 12, 22, cz + 8);
-    view.sun.target.position.set(cx, 0, cz);
-  }
-
-  function holeSpan(h) {
-    if (h._span) return h._span;
-    let x0 = Infinity,
-      x1 = -Infinity,
-      z0 = Infinity,
-      z1 = -Infinity;
-    for (const t of h.tiles) {
-      x0 = Math.min(x0, t.cx);
-      x1 = Math.max(x1, t.cx);
-      z0 = Math.min(z0, t.cz);
-      z1 = Math.max(z1, t.cz);
-    }
-    return (h._span = [
-      (x0 + x1) / 2,
-      (z0 + z1) / 2,
-      Math.max(x1 - x0, z1 - z0) + TILE,
-    ]);
+    sunOver(cx, cz, span / 2 + 10);
   }
 
   function resize() {
@@ -1136,10 +1514,14 @@ export function boot({ createRenderer, w = window }) {
   // ── Buttons ────────────────────────────────────────────────────────────────
   const click = (id, fn) => $(id).addEventListener("click", fn);
   click("bDaily", () => startRound("daily", { day: today }));
+  click("bWeekly", () =>
+    startRound("weekly", { week: thisWeek, holes: WEEKLY_HOLES }),
+  );
   click("bChallenge", () =>
     startRound("challenge", {
       day: challenge.day,
       seed: challenge.seed,
+      week: challenge.week,
       holes: challenge.holes.length,
     }),
   );
@@ -1171,7 +1553,7 @@ export function boot({ createRenderer, w = window }) {
   click("setBack", title);
   click("bControls", () => showOnly("controls"));
   click("ctBack", title);
-  click("bScores", openScores);
+  click("bScores", () => openScores());
   click("scBack", title);
   click("bMute", toggleMute);
   click("bMutePause", toggleMute);
@@ -1181,6 +1563,10 @@ export function boot({ createRenderer, w = window }) {
     labels();
   });
   click("bView", toggleView);
+  click("bChat", () => {
+    const open = $("chatBar").classList.toggle("hidden");
+    $("bChat").classList.toggle("on", !open);
+  });
   click("bPause", togglePause);
   click("resume", resume);
   click("quit", () => {
@@ -1205,7 +1591,12 @@ export function boot({ createRenderer, w = window }) {
       return;
     }
     const r = G.round;
-    startRound(G.mode, { day: r.day, seed: r.seed, holes: r.holes.length });
+    startRound(G.mode, {
+      day: r.day,
+      seed: r.seed,
+      week: r.week,
+      holes: r.holes.length,
+    });
   });
   const saveInitials = (input, then) => {
     const v = parseInitials($(input).value);
@@ -1218,25 +1609,38 @@ export function boot({ createRenderer, w = window }) {
     store.save();
     then();
   };
-  click("oInitSave", () => saveInitials("oInitials", showDailyBoard));
-  click("scSave", () => saveInitials("scInitials", openScores));
+  click("oInitSave", () => saveInitials("oInitials", () => showBoard()));
+  click("scSave", () => saveInitials("scInitials", () => openScores()));
+  for (const b of $("scKind").querySelectorAll("button"))
+    b.addEventListener("click", () => openScores(b.dataset.kind));
 
-  async function openScores() {
+  let scoresKind = "daily";
+  async function openScores(kind = scoresKind) {
+    scoresKind = kind;
     showOnly("scores");
-    $("scTitle").textContent = `Today's board · #${today}`;
+    for (const b of $("scKind").querySelectorAll("button"))
+      b.classList.toggle("on", b.dataset.kind === kind);
+    const weekly = kind === "weekly";
+    $("scTitle").textContent = weekly
+      ? `Weekly tour · #${thisWeek}`
+      : `Today's board · #${today}`;
+    $("scNote").textContent = weekly
+      ? "Fewest strokes on this week's tour. Your best round counts."
+      : "Fewest strokes on Today's course. Your first round counts.";
     $("scInitials").value = store.s.initials || "";
     const list = $("scList");
     if (!boardBase()) {
-      const mine = Object.entries(store.s.days)
+      const mine = Object.entries(weekly ? store.s.weeks : store.s.days)
         .sort((a, b) => b[0] - a[0])
         .slice(0, 7);
       list.innerHTML = mine.length
         ? ""
-        : `<li class="none">Finish Today's course and your rounds show here.</li>`;
+        : `<li class="none">Finish ${weekly ? "a weekly tour" : "Today's course"} and your rounds show here.</li>`;
       for (const [d, r] of mine) {
         const li = doc.createElement("li");
         li.innerHTML = `<span class="rk"></span><span class="nm"></span><em></em><b></b>`;
-        li.querySelector(".nm").textContent = `Course #${d}`;
+        li.querySelector(".nm").textContent =
+          `${weekly ? "Week" : "Course"} #${d}`;
         li.querySelector("em").textContent = toPar(r.st, r.par);
         li.querySelector("b").textContent = r.st;
         list.append(li);
@@ -1248,10 +1652,7 @@ export function boot({ createRenderer, w = window }) {
     $("scMsg").textContent = "";
     list.innerHTML = `<li class="none">Loading…</li>`;
     try {
-      renderBoard(
-        list,
-        (await flushPending(store)) || (await readBoard(store, today)),
-      );
+      renderBoard(list, await fetchBoard(kind), kind);
     } catch {
       list.innerHTML = `<li class="none">The board can't be reached right now.</li>`;
     }
@@ -1304,6 +1705,7 @@ export function boot({ createRenderer, w = window }) {
     title,
     ballScreen: () => ballScreen(),
     hole: (i) => startHole(i),
+    roundOver: () => roundOver(),
   };
   // A handle for the browser play-tests (and a curious developer's console).
   if (env.DEV || /[?&]debug\b/.test(w.location.search)) w.__putt = api;
@@ -1311,4 +1713,5 @@ export function boot({ createRenderer, w = window }) {
 }
 
 const sum = (a) => a.reduce((s, v) => s + v, 0);
+const spanOf = (b) => Math.max(b.x1 - b.x0, b.z1 - b.z0);
 const hex = (c) => "#" + (c >>> 0).toString(16).padStart(6, "0");

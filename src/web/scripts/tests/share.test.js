@@ -120,3 +120,12 @@ test("a mangled link is no challenge, not a crash", () => {
     "Jason",
   );
 });
+
+test("a weekly tour travels as its week", () => {
+  const tour = { ...round, day: null, week: 3 };
+  const back = decodeRound(encodeRound(tour));
+  assert.equal(back.week, 3);
+  assert.equal(back.day, null);
+  assert.equal(back.seed, null);
+  assert.match(card(tour), /^⛳ Putt Hippo · weekly tour #3 — /);
+});

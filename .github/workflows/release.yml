@@ -52,6 +52,8 @@ name: Release
 #     NET_URL = wss://…           the multi-player and daily-board server (make
 #                                 server-deploy prints it); without it the
 #                                 builds offer no multi-player or board
+#     QUICK_CHAT = off            leaves quick chat out of the builds (on
+#                                 when unset; vite.config.mjs reads it)
 #
 # Windows and Linux installers are unsigned.
 on:
@@ -123,6 +125,7 @@ jobs:
       - name: Build the web bundle
         env:
           VITE_NET_URL: ${{ vars.NET_URL }}
+          QUICK_CHAT: ${{ vars.QUICK_CHAT }}
         run: node_modules/.bin/vite build
 
       # The secrets arrive under other names and are exported only when set:
@@ -250,6 +253,7 @@ jobs:
         working-directory: src
         env:
           VITE_NET_URL: ${{ vars.NET_URL }}
+          QUICK_CHAT: ${{ vars.QUICK_CHAT }}
         run: npm ci --no-audit --no-fund && node_modules/.bin/vite build
 
       - if: steps.gate.outputs.with == 'key'
@@ -336,6 +340,7 @@ jobs:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           NET_URL: ${{ vars.NET_URL }}
+          QUICK_CHAT: ${{ vars.QUICK_CHAT }}
           TARGET: ${{ startsWith(github.ref, 'refs/tags/') && 'ios-upload' || 'ios-archive' }}
         run: |
           printf '%s' "$KEY" | base64 --decode > "$RUNNER_TEMP/asc.p8"

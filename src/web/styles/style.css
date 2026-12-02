@@ -206,6 +206,42 @@ input {
   background: linear-gradient(90deg, #6bff7a, var(--yl), var(--a2));
   background-size: min(320px, 60vw) 100%;
 }
+#power p {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 2px 5px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.8);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+#power p b {
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+}
+#power p em {
+  margin-left: auto;
+  font-style: normal;
+  color: var(--a2);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+/* Past the most a putt can take: the bar is full and says so, while the
+   pull (and the view) can go on. */
+#power.max i {
+  border-color: var(--a2);
+  animation: powerMax 0.9s ease-in-out infinite;
+}
+#power.max p em {
+  opacity: 1;
+}
+@keyframes powerMax {
+  50% {
+    box-shadow: 0 0 12px 2px var(--a2);
+  }
+}
 #msg {
   position: absolute;
   left: 50%;
@@ -282,6 +318,66 @@ body:not(.touch) #touchbar {
 .mini.on {
   border-color: var(--yl);
   color: var(--yl);
+}
+
+/* ── Quick chat: eight set messages along the top, and who said what ────── */
+#chatBar {
+  position: absolute;
+  left: 50%;
+  top: calc(12px + var(--st));
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  width: min(680px, calc(100vw - 24px));
+  z-index: 5;
+  pointer-events: auto;
+}
+#chatBar button {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  background: var(--glass);
+  font: 700 13px var(--sans);
+  white-space: nowrap;
+}
+#chatBar button:active {
+  border-color: var(--yl);
+  color: var(--yl);
+}
+#bubbles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.bubble {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 4px 10px;
+  border-radius: 12px;
+  background: rgba(10, 16, 12, 0.82);
+  border: 1px solid var(--c, #fff);
+  color: #fff;
+  font: 700 13px var(--sans);
+  white-space: nowrap;
+  animation: bubbleIn 0.2s ease-out;
+}
+@keyframes bubbleIn {
+  from {
+    opacity: 0;
+    margin-top: 6px;
+  }
+}
+#others .said {
+  color: var(--yl);
+  font-style: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 140px;
 }
 
 /* ── Overlays ────────────────────────────────────────────────────────────── */
@@ -411,6 +507,9 @@ h3.sub {
 }
 .mode.online {
   --c: var(--yl);
+}
+.mode.week {
+  --c: #6bd8ff;
 }
 .mode.chal {
   --c: #c9a6ff;

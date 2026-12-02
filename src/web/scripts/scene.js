@@ -49,15 +49,15 @@ import {
   blimpAt,
 } from "./course.js";
 
-const BASE_Y = -1.6; // how far below level 0 a tile's sides reach
-const RAIL_FOOT = 0.18; // how far a rail reaches below the felt it guards
+const BASE_Y = -1.0; // how far below level 0 a tile's sides reach
+const RAIL_FOOT = 0.1; // how far a rail reaches below the felt it guards
 
 export function makeScene(renderer) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x9fd8ff);
   scene.fog = new THREE.Fog(0x9fd8ff, 45, 110);
 
-  const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 300);
+  const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 600);
 
   scene.add(new THREE.HemisphereLight(0xdff3ff, 0x2d5a2a, 1.1));
   const sun = new THREE.DirectionalLight(0xffffff, 1.6);
@@ -90,6 +90,7 @@ export function makeScene(renderer) {
     railTop: new THREE.MeshLambertMaterial({ color: COLORS.railTop }),
     tee: new THREE.MeshLambertMaterial({ color: 0x1f7a33 }),
     cup: new THREE.MeshBasicMaterial({ color: COLORS.cup }),
+    lip: new THREE.MeshBasicMaterial({ color: 0xe8efe4 }),
     flag: new THREE.MeshLambertMaterial({
       color: COLORS.flag,
       side: THREE.DoubleSide,
@@ -231,8 +232,16 @@ export function makeScene(renderer) {
     cup.rotation.x = -Math.PI / 2;
     cup.position.set(hole.cup.x, cy + 0.012, hole.cup.z);
     group.add(cup);
+    // A real cup is small: a pale liner's edge so it reads from afar.
+    const lip = new THREE.Mesh(
+      new THREE.RingGeometry(CUP_R, CUP_R + 0.025, 32),
+      mats.lip,
+    );
+    lip.rotation.x = -Math.PI / 2;
+    lip.position.set(hole.cup.x, cy + 0.013, hole.cup.z);
+    group.add(lip);
     const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.035, 0.035, 2.3, 8),
+      new THREE.CylinderGeometry(0.02, 0.02, 2.3, 8),
       mats.pole,
     );
     pole.position.set(hole.cup.x, cy + 1.15, hole.cup.z);
@@ -240,10 +249,10 @@ export function makeScene(renderer) {
     group.add(pole);
     const shape = new THREE.Shape();
     shape.moveTo(0, 0);
-    shape.lineTo(0.85, -0.27);
-    shape.lineTo(0, -0.54);
+    shape.lineTo(0.7, -0.22);
+    shape.lineTo(0, -0.44);
     const flag = new THREE.Mesh(new THREE.ShapeGeometry(shape), mats.flag);
-    flag.position.set(hole.cup.x + 0.03, cy + 2.28, hole.cup.z);
+    flag.position.set(hole.cup.x + 0.02, cy + 2.28, hole.cup.z);
     flag.castShadow = true;
     group.add(flag);
     live.flag = flag;
@@ -254,20 +263,20 @@ export function makeScene(renderer) {
     for (const b of hole.bumpers) {
       const y = heightAt(hole, b.x, b.z);
       const m = new THREE.Mesh(
-        new THREE.CylinderGeometry(b.r, b.r, b.hub ? 0.7 : 0.5, 18),
+        new THREE.CylinderGeometry(b.r, b.r, b.hub ? 0.46 : 0.32, 18),
         b.hub ? mats.hub : [mats.bumper, mats.bumperTop, mats.bumper],
       );
-      m.position.set(b.x, y + (b.hub ? 0.35 : 0.25), b.z);
+      m.position.set(b.x, y + (b.hub ? 0.23 : 0.16), b.z);
       m.castShadow = true;
       group.add(m);
     }
     for (const s of hole.spinners) {
       const y = heightAt(hole, s.x, s.z);
       const blade = new THREE.Mesh(
-        new THREE.BoxGeometry(s.half * 2, 0.26, s.r * 2),
+        new THREE.BoxGeometry(s.half * 2, 0.16, s.r * 2),
         mats.spinner,
       );
-      blade.position.set(s.x, y + 0.2, s.z);
+      blade.position.set(s.x, y + 0.13, s.z);
       blade.castShadow = true;
       group.add(blade);
       live.spinners.push({ s, mesh: blade });
@@ -278,12 +287,12 @@ export function makeScene(renderer) {
       const m = new THREE.Mesh(
         new THREE.BoxGeometry(
           along ? g.half * 2 : g.r * 2,
-          0.45,
+          0.3,
           along ? g.r * 2 : g.half * 2,
         ),
         mats.gate,
       );
-      m.position.set(g.x, y + 0.23, g.z);
+      m.position.set(g.x, y + 0.15, g.z);
       m.castShadow = true;
       group.add(m);
       live.gates.push({ g, mesh: m, y });
@@ -357,7 +366,7 @@ export function makeScene(renderer) {
   // front is extruded with the door's outline as a hole, so the opening has
   // lit sides and an arched ceiling, the felt runs in, and the back of the
   // tunnel is dark. A raised frame stands round the mouth.
-  const RECESS = 0.34;
+  const RECESS = 0.24;
 
   // A door's outline in (across, up), as a shape or a hole path.
   function doorOutline(P, c, w, y0, h, arch) {
@@ -434,22 +443,22 @@ export function makeScene(renderer) {
         const f = doorOutline(
           THREE.Shape,
           sgn * c,
-          w + 0.16,
+          w + 0.07,
           y0,
-          h + 0.08,
+          h + 0.035,
           arch,
         );
         f.holes.push(doorOutline(THREE.Path, sgn * c, w, y0, h, arch));
         const fm = new THREE.Mesh(
           new THREE.ExtrudeGeometry(f, {
-            depth: 0.06,
+            depth: 0.03,
             bevelEnabled: false,
             curveSegments: 10,
           }),
           frame,
         );
         fm.rotation.y = m.rotation.y;
-        fm.position.x = at - inward * 0.06;
+        fm.position.x = at - inward * 0.03;
         fm.castShadow = true;
         out.add(fm);
       }
@@ -542,10 +551,10 @@ export function makeScene(renderer) {
       // White trim round every door (the frames), and a hayloft door with
       // its X; a cross-brace on each door's lintel.
       for (const d of st.doors)
-        g.add(box(0.05, 0.05, DOOR_W, mats.trim, fx - 0.05, 0.7, d.c));
+        g.add(box(0.03, 0.03, DOOR_W, mats.trim, fx - 0.03, 0.7, d.c));
       g.add(box(0.04, 0.5, 0.6, mats.door, fx, 1.25, 0));
       for (const s of [-1, 1]) {
-        const x = box(0.05, 0.7, 0.05, mats.trim, fx - 0.02, 1.25, 0);
+        const x = box(0.03, 0.7, 0.03, mats.trim, fx - 0.02, 1.25, 0);
         x.rotation.x = s * 0.88;
         g.add(x);
       }
@@ -579,9 +588,9 @@ export function makeScene(renderer) {
       for (let k = 0; k < 4; k++) {
         const arm = new THREE.Group();
         arm.rotation.x = (k * Math.PI) / 2;
-        const sail = box(0.04, 1.6, 0.36, mats.sail, 0, -1.1, 0.12);
-        const spar = box(0.06, 1.95, 0.06, mats.post, 0, -0.98, 0);
-        const tip = box(0.05, 0.18, 0.37, mats.spinner, 0, -1.84, 0.12);
+        const sail = box(0.025, 1.6, 0.36, mats.sail, 0, -1.1, 0.12);
+        const spar = box(0.035, 1.95, 0.035, mats.post, 0, -0.98, 0);
+        const tip = box(0.03, 0.12, 0.37, mats.spinner, 0, -1.84, 0.12);
         arm.add(spar, sail, tip);
         hub.add(arm);
       }
@@ -619,9 +628,9 @@ export function makeScene(renderer) {
     g.add(bow);
     // Stern castle, deck rail and the gold stripe.
     g.add(box(D + 0.12, 0.5, 0.9, mats.hull, 0, 1.2, -W / 2 + 0.5));
-    g.add(box(D + 0.2, 0.06, W - 0.4, mats.gold, 0, 0.7, -0.15));
+    g.add(box(D + 0.2, 0.035, W - 0.4, mats.gold, 0, 0.7, -0.15));
     for (const x of [-D / 2 - 0.05, D / 2 + 0.05])
-      g.add(box(0.06, 0.18, W - 0.6, mats.hullDark, x, 1.04, -0.1));
+      g.add(box(0.035, 0.16, W - 0.6, mats.hullDark, x, 1.03, -0.1));
     // The hatch: a framed porch on the hull, with the tunnel running in, and
     // its gangplank up to it.
     g.add(
@@ -874,24 +883,24 @@ export function makeScene(renderer) {
   // A drain pipe in a rail, where a back-you-go door comes out.
   function pipeMesh(hole, ex) {
     const t = hole.tiles[ex.tileOut];
-    const y = feltOf(t, ex.x, ex.z) + 0.2;
+    const y = feltOf(t, ex.x, ex.z) + 0.14;
     const g = new THREE.Group();
     g.position.set(ex.x - ex.dx * 0.3, y, ex.z - ex.dz * 0.3);
     g.rotation.y = -Math.atan2(ex.dz, ex.dx);
     const tube = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.22, 0.22, 0.6, 14, 1, true),
+      new THREE.CylinderGeometry(0.14, 0.14, 0.6, 14, 1, true),
       mats.pipe,
     );
     tube.rotation.z = Math.PI / 2;
     tube.material.side = THREE.DoubleSide;
     tube.castShadow = true;
     const rim = new THREE.Mesh(
-      new THREE.TorusGeometry(0.22, 0.04, 6, 16),
+      new THREE.TorusGeometry(0.14, 0.02, 6, 16),
       mats.pipe,
     );
     rim.rotation.y = Math.PI / 2;
     rim.position.x = 0.3;
-    const dark = new THREE.Mesh(new THREE.CircleGeometry(0.2, 14), mats.door);
+    const dark = new THREE.Mesh(new THREE.CircleGeometry(0.13, 14), mats.door);
     dark.rotation.y = Math.PI / 2;
     dark.position.x = 0.05;
     g.add(tube, rim, dark);
@@ -1160,7 +1169,7 @@ export function makeScene(renderer) {
     m.castShadow = !ghost;
     if (label) {
       const tag = nameTag(label, color);
-      tag.position.y = 0.75;
+      tag.position.y = 0.5;
       m.add(tag);
     }
     scene.add(m);
@@ -1185,7 +1194,7 @@ export function makeScene(renderer) {
     const s = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: tex, depthTest: false }),
     );
-    s.scale.set(1.6, 0.4, 1);
+    s.scale.set(1.2, 0.3, 1);
     s.renderOrder = 10;
     return s;
   }
@@ -1208,10 +1217,10 @@ export function makeScene(renderer) {
     opacity: 0.85,
     depthTest: false,
   });
-  const shaft = new THREE.Mesh(new THREE.PlaneGeometry(1, 0.12), aimMat);
+  const shaft = new THREE.Mesh(new THREE.PlaneGeometry(1, 0.06), aimMat);
   shaft.rotation.x = -Math.PI / 2;
   shaft.renderOrder = 5;
-  const head = new THREE.Mesh(new THREE.CircleGeometry(0.22, 3), aimMat);
+  const head = new THREE.Mesh(new THREE.CircleGeometry(0.14, 3), aimMat);
   head.rotation.x = -Math.PI / 2;
   head.renderOrder = 5;
   aim.add(shaft, head);
@@ -1225,10 +1234,31 @@ export function makeScene(renderer) {
     aim.rotation.y = -angle;
     shaft.scale.x = len;
     shaft.position.set(BALL_R + len / 2, 0, 0);
-    head.position.set(BALL_R + len + 0.08, 0, 0);
+    head.position.set(BALL_R + len + 0.05, 0, 0);
     aimMat.color.setHSL(0.33 - power * 0.33, 0.95, 0.6);
   }
   const hideAim = () => (aim.visible = false);
+
+  // A faint ring round your own ball while it waits: at real size it is a
+  // small thing on a phone.
+  const mark = new THREE.Mesh(
+    new THREE.RingGeometry(BALL_R * 1.9, BALL_R * 2.3, 32),
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.5,
+      depthWrite: false,
+    }),
+  );
+  mark.rotation.x = -Math.PI / 2;
+  mark.renderOrder = 4;
+  mark.visible = false;
+  scene.add(mark);
+  function showMark(x, y, z) {
+    mark.visible = true;
+    mark.position.set(x, y + 0.006, z);
+  }
+  const hideMark = () => (mark.visible = false);
 
   // Moving parts and the flag, at hole tick k.
   let lastT = 0;
@@ -1252,6 +1282,7 @@ export function makeScene(renderer) {
     for (const { st, hub } of live.sails)
       hub.rotation.x = sailAngle(st.blades, k, DT);
     if (live.flag) live.flag.rotation.y = Math.sin(t * 2.1) * 0.35;
+    mark.material.opacity = 0.35 + 0.2 * Math.sin(t * 3);
   }
 
   function resize(w, h) {
@@ -1268,6 +1299,8 @@ export function makeScene(renderer) {
     removeBall,
     showAim,
     hideAim,
+    showMark,
+    hideMark,
     animate,
     puff,
     resize,

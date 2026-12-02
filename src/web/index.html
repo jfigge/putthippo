@@ -42,6 +42,7 @@
       </div>
       <div id="others" class="glass hidden"></div>
       <div id="power" class="hidden">
+        <p><span>POWER</span><b id="powerPct">0%</b><em>MAX</em></p>
         <i><u id="powerFill"></u></i>
       </div>
       <div id="msg"></div>
@@ -54,7 +55,17 @@
         <kbd>M</kbd> sound · <kbd>P</kbd> pause
       </div>
       <div class="hint" id="hint">H controls · P pause</div>
+      <div
+        id="chatBar"
+        class="hidden"
+        role="group"
+        aria-label="Quick chat"
+      ></div>
+      <div id="bubbles"></div>
       <div id="touchbar">
+        <button id="bChat" class="mini hidden" aria-label="Quick chat">
+          💬
+        </button>
         <button id="bView" class="mini" aria-label="Overhead view">VIEW</button>
         <button id="bPause" class="mini" aria-label="Pause">II</button>
       </div>
@@ -78,11 +89,15 @@
             <b>Today's course <em id="dNum">#1</em></b
             ><span id="dSub">Nine new holes, the same for everyone.</span>
           </button>
+          <button class="mode week" id="bWeekly">
+            <b>Weekly tour <em id="wNum">#1</em></b
+            ><span id="wSub">Eighteen harder holes, new each Monday.</span>
+          </button>
           <button class="mode free" id="bFree">
             <b>Free play</b
             ><span>A fresh course, or one a friend gave you.</span>
           </button>
-          <button class="mode online wide" id="bOnline">
+          <button class="mode online" id="bOnline">
             <b><i aria-hidden="true">⚑</i> Multi-player</b
             ><span>Up to eight friends on one course, putting at once.</span>
           </button>
@@ -240,7 +255,7 @@
           <button id="oShare" class="ghost go">Share</button>
         </div>
         <div id="oDaily" class="hidden">
-          <h3 class="sub">Today's board</h3>
+          <h3 class="sub" id="oBoardTitle">Today's board</h3>
           <ol id="oBoard" class="board"></ol>
           <div id="oInit" class="initials hidden">
             <input
@@ -269,6 +284,10 @@
     <section id="scores" class="ov hidden">
       <div class="box">
         <h2 id="scTitle">Today's board</h2>
+        <div class="pick" id="scKind" role="group" aria-label="Board">
+          <button data-kind="daily" class="on">Today</button
+          ><button data-kind="weekly">This week</button>
+        </div>
         <ol id="scList" class="board"></ol>
         <p id="scMsg"></p>
         <div class="initials">
@@ -283,7 +302,7 @@
           /><button id="scSave" class="ghost">Save initials</button>
         </div>
         <div class="foot">
-          <span
+          <span id="scNote"
             >Fewest strokes on Today's course. Your first round counts.</span
           >
           <button id="scBack" class="ghost">Back</button>
