@@ -68,8 +68,11 @@ import { initAudio, sfx, setMuted, isMuted } from "./audio.js";
 import { bindAbout } from "./about.js";
 import { makeLobby } from "./net/lobby.js";
 
-const PULL_LEN = 4.5; // a drag this far back from the ball is a full putt
-const CAM_DIST = 6.8;
+const PULL_LEN = 3.6; // a drag this far back from the ball is a full putt
+// The chase camera, close enough that a real-sized ball still reads.
+const CAM_DIST = 4.4;
+const CAM_H = 2.5;
+const LOOK_AHEAD = 1.6;
 const HOLE_PAUSE_MS = 1900; // between the drop and the next hole, alone
 const BETWEEN_MS = 3600; // the hole's standings, in a room
 
@@ -115,7 +118,7 @@ export function boot({ createRenderer, w = window }) {
     others: new Map(), // seat → {name, color, mesh, ball, putt, strokes, done, results}
     yaw: -Math.PI / 2,
     yawTo: -Math.PI / 2,
-    camH: 4.2,
+    camH: CAM_H,
     camDist: CAM_DIST,
     overhead: false,
     timers: [],
@@ -239,6 +242,7 @@ export function boot({ createRenderer, w = window }) {
     for (const o of G.others.values()) view.removeBall(o.mesh);
     G.others.clear();
     view.hideAim();
+    view.hideMark();
     $("power").classList.add("hidden");
     $("others").classList.add("hidden");
   }
@@ -811,10 +815,7 @@ export function boot({ createRenderer, w = window }) {
       if (len > 0.05) G.aimA = Math.atan2(dz, dx);
     } else {
       G.yawTo = G.yaw += (e.clientX - drag.x) * 0.008;
-      G.camH = Math.max(
-        1.4,
-        Math.min(11, G.camH + (e.clientY - drag.y) * 0.03),
-      );
+      G.camH = Math.max(0.9, Math.min(9, G.camH + (e.clientY - drag.y) * 0.02));
       drag.x = e.clientX;
       drag.y = e.clientY;
     }
@@ -1037,6 +1038,9 @@ export function boot({ createRenderer, w = window }) {
       if (o.mesh && o.done && o.pending[G.hi]?.f === "c")
         o.mesh.visible = false;
     }
+    if (G.phase === "aim" && !G.paused)
+      view.showMark(G.ball.x, ballY(G.ball) - BALL_R, G.ball.z);
+    else view.hideMark();
     if (G.phase === "aim" && (G.power > 0 || !drag)) {
       view.showAim(G.ball.x, ballY(G.ball) - BALL_R, G.ball.z, G.aimA, G.power);
       $("powerFill").style.width = `${Math.round(G.power * 100)}%`;
@@ -1069,7 +1073,7 @@ export function boot({ createRenderer, w = window }) {
         ty + G.camH,
         target.z - fz * G.camDist,
       );
-      look.set(target.x + fx * 2.2, ty, target.z + fz * 2.2);
+      look.set(target.x + fx * LOOK_AHEAD, ty, target.z + fz * LOOK_AHEAD);
     }
     const k = Math.min(1, dt * (G.overhead ? 3 : 5));
     c.position.lerp(camPos, k);

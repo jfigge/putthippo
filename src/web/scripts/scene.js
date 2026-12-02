@@ -90,6 +90,7 @@ export function makeScene(renderer) {
     railTop: new THREE.MeshLambertMaterial({ color: COLORS.railTop }),
     tee: new THREE.MeshLambertMaterial({ color: 0x1f7a33 }),
     cup: new THREE.MeshBasicMaterial({ color: COLORS.cup }),
+    lip: new THREE.MeshBasicMaterial({ color: 0xe8efe4 }),
     flag: new THREE.MeshLambertMaterial({
       color: COLORS.flag,
       side: THREE.DoubleSide,
@@ -231,8 +232,16 @@ export function makeScene(renderer) {
     cup.rotation.x = -Math.PI / 2;
     cup.position.set(hole.cup.x, cy + 0.012, hole.cup.z);
     group.add(cup);
+    // A real cup is small: a pale liner's edge so it reads from afar.
+    const lip = new THREE.Mesh(
+      new THREE.RingGeometry(CUP_R, CUP_R + 0.025, 32),
+      mats.lip,
+    );
+    lip.rotation.x = -Math.PI / 2;
+    lip.position.set(hole.cup.x, cy + 0.013, hole.cup.z);
+    group.add(lip);
     const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.035, 0.035, 2.3, 8),
+      new THREE.CylinderGeometry(0.02, 0.02, 2.3, 8),
       mats.pole,
     );
     pole.position.set(hole.cup.x, cy + 1.15, hole.cup.z);
@@ -240,10 +249,10 @@ export function makeScene(renderer) {
     group.add(pole);
     const shape = new THREE.Shape();
     shape.moveTo(0, 0);
-    shape.lineTo(0.85, -0.27);
-    shape.lineTo(0, -0.54);
+    shape.lineTo(0.7, -0.22);
+    shape.lineTo(0, -0.44);
     const flag = new THREE.Mesh(new THREE.ShapeGeometry(shape), mats.flag);
-    flag.position.set(hole.cup.x + 0.03, cy + 2.28, hole.cup.z);
+    flag.position.set(hole.cup.x + 0.02, cy + 2.28, hole.cup.z);
     flag.castShadow = true;
     group.add(flag);
     live.flag = flag;
@@ -1160,7 +1169,7 @@ export function makeScene(renderer) {
     m.castShadow = !ghost;
     if (label) {
       const tag = nameTag(label, color);
-      tag.position.y = 0.75;
+      tag.position.y = 0.5;
       m.add(tag);
     }
     scene.add(m);
@@ -1185,7 +1194,7 @@ export function makeScene(renderer) {
     const s = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: tex, depthTest: false }),
     );
-    s.scale.set(1.6, 0.4, 1);
+    s.scale.set(1.2, 0.3, 1);
     s.renderOrder = 10;
     return s;
   }
@@ -1208,10 +1217,10 @@ export function makeScene(renderer) {
     opacity: 0.85,
     depthTest: false,
   });
-  const shaft = new THREE.Mesh(new THREE.PlaneGeometry(1, 0.12), aimMat);
+  const shaft = new THREE.Mesh(new THREE.PlaneGeometry(1, 0.06), aimMat);
   shaft.rotation.x = -Math.PI / 2;
   shaft.renderOrder = 5;
-  const head = new THREE.Mesh(new THREE.CircleGeometry(0.22, 3), aimMat);
+  const head = new THREE.Mesh(new THREE.CircleGeometry(0.14, 3), aimMat);
   head.rotation.x = -Math.PI / 2;
   head.renderOrder = 5;
   aim.add(shaft, head);
@@ -1225,10 +1234,31 @@ export function makeScene(renderer) {
     aim.rotation.y = -angle;
     shaft.scale.x = len;
     shaft.position.set(BALL_R + len / 2, 0, 0);
-    head.position.set(BALL_R + len + 0.08, 0, 0);
+    head.position.set(BALL_R + len + 0.05, 0, 0);
     aimMat.color.setHSL(0.33 - power * 0.33, 0.95, 0.6);
   }
   const hideAim = () => (aim.visible = false);
+
+  // A faint ring round your own ball while it waits: at real size it is a
+  // small thing on a phone.
+  const mark = new THREE.Mesh(
+    new THREE.RingGeometry(BALL_R * 1.9, BALL_R * 2.3, 32),
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.5,
+      depthWrite: false,
+    }),
+  );
+  mark.rotation.x = -Math.PI / 2;
+  mark.renderOrder = 4;
+  mark.visible = false;
+  scene.add(mark);
+  function showMark(x, y, z) {
+    mark.visible = true;
+    mark.position.set(x, y + 0.006, z);
+  }
+  const hideMark = () => (mark.visible = false);
 
   // Moving parts and the flag, at hole tick k.
   let lastT = 0;
@@ -1252,6 +1282,7 @@ export function makeScene(renderer) {
     for (const { st, hub } of live.sails)
       hub.rotation.x = sailAngle(st.blades, k, DT);
     if (live.flag) live.flag.rotation.y = Math.sin(t * 2.1) * 0.35;
+    mark.material.opacity = 0.35 + 0.2 * Math.sin(t * 3);
   }
 
   function resize(w, h) {
@@ -1268,6 +1299,8 @@ export function makeScene(renderer) {
     removeBall,
     showAim,
     hideAim,
+    showMark,
+    hideMark,
     animate,
     puff,
     resize,

@@ -58,8 +58,11 @@ test("course #1 is the course #1 everyone played", () => {
   assert.equal(hash(JSON.stringify(r, drop)), PINNED_DAY1);
 });
 // Re-pinned before release, as structures, bridges and blimp holes joined
-// the course (no one had played course #1 yet).
-const PINNED_DAY1 = 32838116;
+// the course (no one had played course #1 yet). Re-pinned again for the
+// realism pass (features/realism.md, December 2026): real-sized ball, cup
+// and doors, slimmer rails, longer holes. Agreed with the owner that days
+// #1–#4's courses change, and their old links no longer replay.
+const PINNED_DAY1 = 2816793068;
 
 test("rng: integer arithmetic, so every engine agrees", () => {
   const r = mulberry32(42);

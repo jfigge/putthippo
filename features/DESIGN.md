@@ -21,7 +21,7 @@ rooms and a board, and the web build published at hippoherd.com/putthippo/.
 ## Controls
 
 One gesture: press on the ball, pull back like a catapult, let go. The further
-the pull, the harder the putt (a full pull is 4.5 units on the ground). Pull
+the pull, the harder the putt (a full pull is 3.6 units on the ground). Pull
 back to the ball to cancel. Anywhere off the ball, a drag turns the camera.
 Keyboard: arrows to aim and set power, Space to putt, Q/E to turn the camera,
 V for the overhead view.
@@ -54,7 +54,8 @@ Holes are named from two word lists ("Mud Bath", "Lazy Loop").
 ## Structures
 
 A structure stands across a straight tile, rail to rail, so the only way on
-is through it. Doors are the cup's width. At most one a hole.
+is through it. Doors are about 6 in wide (0.62), three and a half balls. At
+most one a hole.
 
 | Structure | Doors | Where they go |
 |---|---|---|
@@ -114,14 +115,16 @@ Blimp holes are laid out as a loop round a pond:
 
 The feel numbers, all in `src/web/scripts/constants.js`:
 
-- The ball is 0.165 in radius (a quarter smaller than the first cut's 0.22).
-- A full putt is 16 units/s. Rolling resistance 1.82 units/s² plus 0.245/s of
+- Real proportions. A tile is one lane's width, about 3 ft, so a unit is
+  about 9.7 in. The ball (1.68 in) is 0.087 in radius and the cup (4.25 in)
+  0.22: the ball is 40% of the cup's width, and a lane about 21 balls wide.
+  (The first cuts were 0.22 and then 0.165, with a cup of 0.42.)
+- A full putt is 20 units/s. Rolling resistance 1.82 units/s² plus 0.245/s of
   speed (both 30% under the first cut's 2.6 and 0.35): a full putt on the
-  flat runs about seven and a half tiles.
+  flat runs about ten and a half tiles, some 34 ft.
 - Ramps pull with g = 18 along the slope (0.9 rise over 4), which beats
   rolling resistance, so a ball never rests on a ramp.
-- The cup is 0.42 across the radius, a little larger than life, and takes a
-  ball slower than 5.6 units/s. Its lip draws a slow ball in.
+- The cup takes a ball slower than 5 units/s. Its lip draws a slow ball in.
 - The simulation runs in fixed steps of 1/120 s, so a putt is fully decided
   by where it is struck from, its angle and power (both rounded to a
   thousandth) and the hole tick it is struck at.

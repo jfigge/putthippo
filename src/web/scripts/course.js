@@ -31,11 +31,11 @@
 // scene.js builds the meshes. Neither may draw randomness of its own.
 
 import { mulberry32, hash } from "./rng.js";
-import { TILE, STEP_H, WALL_R, CUP_R, BALL_R } from "./constants.js";
+import { TILE, STEP_H, WALL_R, BALL_R } from "./constants.js";
 
 // ── Structures and bridges ───────────────────────────────────────────────────
 // A structure stands across a straight tile, rail to rail, so the only way
-// on is through one of its doors. Each door is the cup's width and leads to
+// on is through one of its doors. Each door is a few balls wide and leads to
 // one exit: out of the back wall (onwards) or out of a drain pipe in the
 // rail of an earlier tile (back you go). Which door goes where is the
 // player's to find out. A bridge is a narrow plank deck across a gap between
@@ -43,7 +43,7 @@ import { TILE, STEP_H, WALL_R, CUP_R, BALL_R } from "./constants.js";
 // steer the ball onto it, and a ball that rolls off the side has fallen
 // (a stroke, and back where it was putted from). It may climb or drop a
 // level on the way, or arch a little if it doesn't.
-export const DOOR_W = CUP_R * 2;
+export const DOOR_W = 0.62; // about 6 in, three and a half balls
 export const STRUCT_FRONT = -0.8; // the door wall, along the lane from the tile centre
 export const STRUCT_BACK = 0.8;
 export const FACE_R = 0.06; // the walls' collision thickness
