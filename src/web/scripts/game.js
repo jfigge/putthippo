@@ -69,6 +69,13 @@ import { initAudio, sfx, setMuted, isMuted } from "./audio.js";
 import { bindAbout } from "./about.js";
 import { makeLobby } from "./net/lobby.js";
 import { makeLockstep, INPUT_DELAY } from "./net/lockstep.js";
+import { QUICK_CHAT } from "./flags.js";
+import {
+  QUICK_CHAT_MESSAGES,
+  chatText,
+  CHAT_SHOW_MS,
+  CHAT_GAP_MS,
+} from "./chat.js";
 
 // The pull is measured on the felt, in course units, not on the screen: so
 // once the view widens the same finger movement covers more of the course,
@@ -146,6 +153,9 @@ export function boot({ createRenderer, w = window }) {
     overhead: false,
     timers: [],
   };
+
+  // Quick chat said in a room, still showing: seat → {el, text, until}.
+  const said = new Map();
 
   const later = (fn, ms) => G.timers.push(w.setTimeout(fn, ms));
   const clearTimers = () => {
@@ -253,6 +263,7 @@ export function boot({ createRenderer, w = window }) {
       }
       G.room = { startAt: t };
     }
+    $("bChat").classList.toggle("hidden", !(QUICK_CHAT && mode === "room"));
     startHole(0);
   }
 
@@ -282,6 +293,10 @@ export function boot({ createRenderer, w = window }) {
     view.hideAim();
     view.hideMark();
     $("power").classList.add("hidden");
+    $("bChat").classList.add("hidden");
+    $("chatBar").classList.add("hidden");
+    for (const b of said.values()) b.el.remove();
+    said.clear();
     $("others").classList.add("hidden");
   }
 
@@ -502,6 +517,7 @@ export function boot({ createRenderer, w = window }) {
   // authority — the organiser — where the balls stopped and when the next
   // hole starts.
   function onGame(from, m) {
+    if (m.k === "chat") return heardChat(from, m);
     if (G.mode !== "room" || !G.ls) return;
     const boss = from === lobby.organiser();
     if (m.k === "shot") {
@@ -974,12 +990,13 @@ export function boot({ createRenderer, w = window }) {
         txt: G.ghost.holed ? `in ${G.ghost.strokes}` : String(G.ghost.strokes),
         done: G.ghost.holed,
       });
-    for (const o of G.others.values())
+    for (const [seat, o] of G.others)
       rows.push({
         name: o.name,
         color: o.color,
         txt: o.done ? `✓ ${o.strokes}` : String(o.strokes),
         done: o.done,
+        said: said.get(seat)?.text,
       });
     box.classList.toggle("hidden", !rows.length);
     box.textContent = "";
@@ -990,6 +1007,12 @@ export function boot({ createRenderer, w = window }) {
       d.querySelector("i").style.background = hex(r.color);
       d.querySelector("span").textContent = r.name;
       d.querySelector("b").textContent = r.txt;
+      if (r.said) {
+        const q = doc.createElement("em");
+        q.className = "said";
+        q.textContent = `“${r.said}”`;
+        d.querySelector("span").after(q);
+      }
       box.append(d);
     }
   }
@@ -1309,6 +1332,74 @@ export function boot({ createRenderer, w = window }) {
       showPower();
     } else view.hideAim();
     camera(dt);
+    placeBubbles();
+  }
+
+  // ── Quick chat ─────────────────────────────────────────────────────────────
+  // A row of set messages; a tap sends its number to the room, and it shows
+  // over the sender's ball and by their name for a moment.
+  let lastChat = -Infinity;
+  if (QUICK_CHAT) {
+    const bar = $("chatBar");
+    QUICK_CHAT_MESSAGES.forEach((text, i) => {
+      const b = doc.createElement("button");
+      b.textContent = text;
+      b.addEventListener("click", () => sendChat(i));
+      bar.append(b);
+    });
+  }
+  function sendChat(i) {
+    $("chatBar").classList.add("hidden");
+    $("bChat").classList.remove("on");
+    const now = w.performance.now();
+    if (now - lastChat < CHAT_GAP_MS || G.mode !== "room") return;
+    lastChat = now;
+    lobby.send({ k: "chat", i });
+    say(lobby.seat(), i);
+  }
+  function heardChat(from, m) {
+    if (!QUICK_CHAT || G.mode !== "room" || !G.others.has(from)) return;
+    const o = G.others.get(from);
+    const now = w.performance.now();
+    // One at a time from each player, however fast they arrive.
+    if (now - (o.chatAt ?? -Infinity) < CHAT_GAP_MS / 2) return;
+    o.chatAt = now;
+    say(from, m.i);
+  }
+  function say(seat, i) {
+    const text = chatText(i);
+    if (!text) return;
+    said.get(seat)?.el.remove();
+    const el = doc.createElement("div");
+    el.className = "bubble";
+    el.textContent = text;
+    const o = G.others.get(seat);
+    el.style.setProperty("--c", hex(o ? o.color : 0xffffff));
+    $("bubbles").append(el);
+    said.set(seat, { el, text, until: w.performance.now() + CHAT_SHOW_MS });
+    hudUpdate();
+  }
+  // Each bubble over its ball, as the ball and the camera move.
+  const over = new THREE.Vector3();
+  function placeBubbles() {
+    if (!said.size) return;
+    const now = w.performance.now();
+    const r = canvas.getBoundingClientRect();
+    for (const [seat, b] of said) {
+      if (now > b.until) {
+        b.el.remove();
+        said.delete(seat);
+        hudUpdate();
+        continue;
+      }
+      const ball = seat === lobby.seat() ? G.ball : G.others.get(seat)?.ball;
+      if (!ball) continue;
+      over.set(ball.x, ballY(ball) + 0.25, ball.z).project(view.camera);
+      const x = r.left + ((over.x + 1) / 2) * r.width,
+        y = r.top + ((1 - over.y) / 2) * r.height;
+      b.el.style.visibility = over.z < 1 ? "visible" : "hidden";
+      b.el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
+    }
   }
 
   function showPower() {
@@ -1472,6 +1563,10 @@ export function boot({ createRenderer, w = window }) {
     labels();
   });
   click("bView", toggleView);
+  click("bChat", () => {
+    const open = $("chatBar").classList.toggle("hidden");
+    $("bChat").classList.toggle("on", !open);
+  });
   click("bPause", togglePause);
   click("resume", resume);
   click("quit", () => {

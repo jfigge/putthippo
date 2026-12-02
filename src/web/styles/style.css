@@ -320,6 +320,66 @@ body:not(.touch) #touchbar {
   color: var(--yl);
 }
 
+/* ── Quick chat: eight set messages along the top, and who said what ────── */
+#chatBar {
+  position: absolute;
+  left: 50%;
+  top: calc(12px + var(--st));
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  width: min(680px, calc(100vw - 24px));
+  z-index: 5;
+  pointer-events: auto;
+}
+#chatBar button {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  background: var(--glass);
+  font: 700 13px var(--sans);
+  white-space: nowrap;
+}
+#chatBar button:active {
+  border-color: var(--yl);
+  color: var(--yl);
+}
+#bubbles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.bubble {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 4px 10px;
+  border-radius: 12px;
+  background: rgba(10, 16, 12, 0.82);
+  border: 1px solid var(--c, #fff);
+  color: #fff;
+  font: 700 13px var(--sans);
+  white-space: nowrap;
+  animation: bubbleIn 0.2s ease-out;
+}
+@keyframes bubbleIn {
+  from {
+    opacity: 0;
+    margin-top: 6px;
+  }
+}
+#others .said {
+  color: var(--yl);
+  font-style: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 140px;
+}
+
 /* ── Overlays ────────────────────────────────────────────────────────────── */
 .ov {
   position: fixed;

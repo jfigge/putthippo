@@ -187,6 +187,14 @@ hit each other (equal masses, restitution 0.9). It runs in lockstep:
   knocked into the cup counts. Holed and picked-up balls leave the course.
 - Challenge ghosts are unchanged, and don't collide.
 
+Quick chat, in rooms only: no typed text or voice, so nothing to moderate.
+The 💬 button opens a row of eight set messages along the top (Nice shot!,
+Oops!, So close!, Lucky!, Watch this, Get out of my way!, Well played, Good
+game; `scripts/chat.js`); a tap sends the message's number to the room, and
+it shows over the sender's ball and by their name for a couple of seconds.
+It is a build-time feature, not a setting: `QUICK_CHAT=off` in the
+environment (in CI, the repository's Actions variable) leaves it out.
+
 ## The daily board
 
 On the match server: one row per player per day, the first round, kept two

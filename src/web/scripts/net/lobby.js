@@ -34,6 +34,8 @@
 //   {k:"fix", h, t, b}                the organiser, once every ball has
 //                                     stopped: where each one was at tick t,
 //                                     [[seat, x, z, strokes, out]…]
+//   {k:"chat", i}                     quick chat: message i of chat.js's
+//                                     list, never text — game.js
 //   {k:"next", h, t, s}               the organiser: hole h (or the end of
 //                                     the round) starts at room tick t; s is
 //                                     the hole just played, [[seat, strokes]…]

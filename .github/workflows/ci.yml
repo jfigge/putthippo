@@ -44,6 +44,8 @@ jobs:
       - name: Format
         run: node_modules/.bin/prettier --check .
       - name: Web build
+        env:
+          QUICK_CHAT: ${{ vars.QUICK_CHAT }}
         run: node_modules/.bin/vite build
 
   ios:
@@ -61,6 +63,8 @@ jobs:
 
       - name: Build and sync the web bundle
         working-directory: src
+        env:
+          QUICK_CHAT: ${{ vars.QUICK_CHAT }}
         run: |
           npm ci --no-audit --no-fund
           node_modules/.bin/vite build

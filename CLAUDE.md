@@ -66,6 +66,8 @@ Rules that follow:
 - `scores`: the device store (id, initials, name, days played), the daily
   board's client
 - `audio`: synthesised sounds, no files
+- `chat`: quick chat's set messages; `flags`: build-time features
+  (`QUICK_CHAT`, defined by `vite.config.mjs` from the environment)
 - `game`: flow, input, the frame loop and boot
 - `main`: the browser entry point
 - `about`, `updates`, `platform`, `rude`, `sha256`: from Duel Hippo, renamed

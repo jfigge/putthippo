@@ -45,7 +45,12 @@ PHONE    ?=
 # multi-player and no daily board.
 NET_URL     ?=
 SERVER_PORT ?= 8787
+# QUICK_CHAT=off (or 0, false, no) builds without quick chat in rooms; empty,
+# it is in. A build-time feature, read by vite.config.mjs; CI reads the
+# repository variable of the same name.
+QUICK_CHAT  ?=
 -include $(WORKSPACE)/dev.env
+$(if $(strip $(QUICK_CHAT)),$(eval export QUICK_CHAT),)
 
 # ── Release signing ───────────────────────────────────────────────────────────
 # The herd's release.env, read the way Rest Hippo's, JsonHippo's and
