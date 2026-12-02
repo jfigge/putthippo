@@ -18,6 +18,10 @@ name: Release
 #                put up for App Store review (that is make ios-submit, by
 #                hand), and the website does not mention it.
 #
+# The Mac App Store package (make mas, mas-upload) is made and uploaded by
+# hand after the tag, as Duel Hippo's is (STORE-PUBLISHING.md), so nothing
+# here builds it.
+#
 # `workflow_dispatch` (the Actions tab) builds everything and publishes
 # nothing: no release, no push to hippoherd, and the iPhone app is archived
 # but not uploaded. It is how to check the certificates and the build before

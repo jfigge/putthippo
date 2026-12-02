@@ -127,6 +127,14 @@ As Duel Hippo's:
 - The iPhone app goes to TestFlight only: it isn't put up for App Store
   review (`make ios-submit`, by hand) and isn't mentioned on the website
   until it is released.
+- The Mac App Store build (`build.mas`, `src/packaging/`,
+  `STORE-PUBLISHING.md`) is the same Electron app, sandboxed:
+  `network.client` is its only entitlement beyond the sandbox and the JIT.
+  It differs only at run time, through `process.mas`: no updater, no Check
+  for Updates, no sponsor link. `make mas-dev`, `make mas` and
+  `make mas-upload` run by hand after the tag, as Duel Hippo's do; the
+  profiles are git-ignored, and without them `make mas` skips. Like the
+  iPhone app, it isn't on the website until it is released.
 - `make site` copies `src/www` into `../hippoherd/website/putthippo/`,
   leaving `about/` (hippoherd generates it) alone.
 

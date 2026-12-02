@@ -200,6 +200,10 @@ secrets are missing is skipped with a notice.
   into `dist/`.
 - `make site` copies the web build into a hippoherd checkout (`HIPPOHERD=`,
   by default `../hippoherd`). Commit and push it there.
+- `make mas` and `make mas-upload` build the Mac App Store package and upload
+  it, after the tag. `make mas-dev` builds the sandboxed app signed for this
+  Mac, to test first. [STORE-PUBLISHING.md](STORE-PUBLISHING.md) is the
+  runbook, from the certificates and profiles to submitting.
 
 hippoherd generates the page about the game at `/putthippo/about/` from its
 `content/hippos.mjs`.
@@ -221,6 +225,8 @@ src/
     scripts/tests/  node --test suites
   app/              the Electron main process and preload
   ios/              the Capacitor Xcode project
+  packaging/        the Mac App Store build's entitlements (and, git-ignored,
+                    its provisioning profiles)
   server/           the Cloudflare Worker: rooms and the daily board
   tools/            icons, the dev launcher, App Store submission, headers
 ```
