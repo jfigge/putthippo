@@ -38,11 +38,11 @@ import {
   HOLES_DAILY,
   GHOST_COLOR,
   PLAYER_COLORS,
-  TILE,
 } from "./constants.js";
 import { makeRound, heightAt, tileAt, blimpAt } from "./course.js";
 import { strike, step, quantise, ballAt } from "./physics.js";
 import { makeScene } from "./scene.js";
+import { holeBox, overheadView } from "./overview.js";
 import { dayNumber, daySeed, dayFromQuery } from "./daily.js";
 import { freshSeed } from "./rng.js";
 import {
@@ -1058,9 +1058,9 @@ export function boot({ createRenderer, w = window }) {
       ? blimpAt(G.hole.blimp, target.k + target.ticks).y
       : heightAt(G.hole, target.x, target.z);
     if (G.overhead) {
-      const [cx, cz, span] = holeSpan(G.hole);
-      camPos.set(cx, span * 1.25 + 6, cz + span * 0.55 + 2);
-      look.set(cx, 0, cz);
+      const ov = overview();
+      look.fromArray(ov.look);
+      camPos.fromArray(ov.pos);
     } else {
       // Ease toward the aim's direction while aiming; hold it while rolling.
       let d = G.yawTo - G.yaw;
@@ -1080,12 +1080,43 @@ export function boot({ createRenderer, w = window }) {
     if (!c.userData.look) c.userData.look = look.clone();
     c.userData.look.lerp(look, k);
     c.lookAt(c.userData.look);
-    view.sun.position.set(target.x + 12, 22, target.z + 8);
-    view.sun.target.position.set(target.x, 0, target.z);
+    // Overhead, the light and the haze widen to the whole hole.
+    const box = holeBox(G.hole);
+    const [sx, sz] = G.overhead ? [box.cx, box.cz] : [target.x, target.z];
+    sunOver(sx, sz, G.overhead ? spanOf(box) / 2 + 6 : 26);
+    const far = G.overhead ? overview().dist : 0;
+    view.scene.fog.near = 45 + far;
+    view.scene.fog.far = 110 + far;
+  }
+
+  // Where the sun shines from, and how wide its shadows reach.
+  function sunOver(x, z, half) {
+    view.sun.position.set(x + 12, 22, z + 8);
+    view.sun.target.position.set(x, 0, z);
+    const sc = view.sun.shadow.camera;
+    if (sc.right !== half) {
+      sc.left = sc.bottom = -half;
+      sc.right = sc.top = half;
+      sc.updateProjectionMatrix();
+    }
+  }
+
+  // The whole-course view of this hole on this screen, worked out once.
+  let ovCache = null;
+  function overview() {
+    const c = view.camera;
+    if (ovCache?.hole !== G.hole || ovCache.aspect !== c.aspect)
+      ovCache = {
+        hole: G.hole,
+        aspect: c.aspect,
+        v: overheadView(holeBox(G.hole), c.fov, c.aspect, G.hole.tee),
+      };
+    return ovCache.v;
   }
 
   function idleCamera() {
-    const [cx, cz, span] = holeSpan(G.hole);
+    const box = holeBox(G.hole);
+    const [cx, cz, span] = [box.cx, box.cz, spanOf(box)];
     const a = G.idleT * 0.12;
     const r = span * 0.9 + 9;
     view.camera.position.set(
@@ -1094,27 +1125,7 @@ export function boot({ createRenderer, w = window }) {
       cz + Math.sin(a) * r,
     );
     view.camera.lookAt(cx, 0, cz);
-    view.sun.position.set(cx + 12, 22, cz + 8);
-    view.sun.target.position.set(cx, 0, cz);
-  }
-
-  function holeSpan(h) {
-    if (h._span) return h._span;
-    let x0 = Infinity,
-      x1 = -Infinity,
-      z0 = Infinity,
-      z1 = -Infinity;
-    for (const t of h.tiles) {
-      x0 = Math.min(x0, t.cx);
-      x1 = Math.max(x1, t.cx);
-      z0 = Math.min(z0, t.cz);
-      z1 = Math.max(z1, t.cz);
-    }
-    return (h._span = [
-      (x0 + x1) / 2,
-      (z0 + z1) / 2,
-      Math.max(x1 - x0, z1 - z0) + TILE,
-    ]);
+    sunOver(cx, cz, span / 2 + 10);
   }
 
   function resize() {
@@ -1315,4 +1326,5 @@ export function boot({ createRenderer, w = window }) {
 }
 
 const sum = (a) => a.reduce((s, v) => s + v, 0);
+const spanOf = (b) => Math.max(b.x1 - b.x0, b.z1 - b.z0);
 const hex = (c) => "#" + (c >>> 0).toString(16).padStart(6, "0");
