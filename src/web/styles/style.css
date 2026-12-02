@@ -448,6 +448,9 @@ h3.sub {
 .mode.online {
   --c: var(--yl);
 }
+.mode.week {
+  --c: #6bd8ff;
+}
 .mode.chal {
   --c: #c9a6ff;
   width: 100%;

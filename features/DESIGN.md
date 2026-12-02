@@ -17,6 +17,10 @@ rooms and a board, and the web build published at hippoherd.com/putthippo/.
   at once. Each hole ends when everyone has holed out.
 - **Free play.** A fresh course from a random seed, or a friend's eight-digit
   course code. 9 or 18 holes.
+- **The weekly tour.** A harder 18-hole course, new each Monday and the same
+  for everyone, laid out from the week (week #1 starts Monday 30 November
+  2026). Play it as often as you like: your best round of the week counts,
+  on a week-long board.
 
 ## Controls
 
@@ -172,6 +176,14 @@ On the match server: one row per player per day, the first round, kept two
 weeks. Three initials A–Z (rude ones refused), behind a random id that is
 never shown. Fewest strokes first, then who finished first. A day is accepted
 while it is today somewhere on Earth.
+
+## The weekly board
+
+Beside the daily board, in the same Durable Object: one row per player per
+week, their best round (ties to whoever got there first), kept four weeks.
+The same three initials and hidden id. The tour's holes are laid out as if
+well into a round (difficulty from 0.35 up rather than 0), leave fewer tiles
+bare and lean to gates, sand and water.
 
 ## Look
 

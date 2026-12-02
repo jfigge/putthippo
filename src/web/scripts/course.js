@@ -130,17 +130,21 @@ const NAMES_B = [
 // The seed of hole `index` of the round seeded `seed`.
 export const holeSeed = (seed, index) => hash(`${seed >>> 0}:${index}`);
 
-// A whole round: `holes` holes, each harder than the last.
-export function makeRound(seed, holes) {
+// A whole round: `holes` holes, each harder than the last. Tier 1 is the
+// weekly tour: every hole laid out as if it were well into a round (longer,
+// turnier, more in the way), building to the hardest by the last.
+export function makeRound(seed, holes, tier = 0) {
   const list = [];
   for (let i = 0; i < holes; i++)
-    list.push(makeHole(holeSeed(seed, i), i, holes));
+    list.push(makeHole(holeSeed(seed, i), i, holes, tier));
   return list;
 }
 
-export function makeHole(seed, index = 0, total = 9) {
+export function makeHole(seed, index = 0, total = 9, tier = 0) {
   const r = mulberry32(seed);
-  const d = total > 1 ? index / (total - 1) : 0.5; // how far into the round
+  // How far into the round, 0…1: the difficulty everything below scales by.
+  const at = total > 1 ? index / (total - 1) : 0.5;
+  const d = tier ? 0.35 + 0.65 * at : at;
   // Now and then a blimp hole: a loop round the blimp's pond (blimpLoop).
   const loop = d > 0.15 && r.chance(0.3) ? blimpLoop(r) : null;
   const path = loop ? loop.path : walk(r, d);
@@ -218,12 +222,18 @@ export function makeHole(seed, index = 0, total = 9) {
       t.cz + dir[1] * along + cross[1] * side,
     ];
     const sp = straight(t);
-    if (sp && !loop && !structures.length && r.chance(0.2 + 0.15 * d)) {
+    if (
+      sp &&
+      !loop &&
+      !structures.length &&
+      r.chance(0.2 + 0.15 * d + (tier ? 0.1 : 0))
+    ) {
       t.feature = "structure";
       structures.push(makeStructure(r, tiles, i));
       continue;
     }
-    const roll = r.next();
+    // The tour leaves fewer tiles bare, and leans to gates, sand and water.
+    const roll = tier ? 0.2 + 0.8 * r.next() : r.next();
     const movingOk = sp && (d >= 0.3 || moving === 0);
     const f =
       roll < 0.34 - 0.18 * d

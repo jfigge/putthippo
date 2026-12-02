@@ -21,6 +21,7 @@
 // a run of daily courses and reports any it can't hole within MAX_STROKES.
 //
 //   node tools/fairness.mjs [firstDay] [lastDay]
+//   node tools/fairness.mjs --weekly [firstWeek] [lastWeek]
 //
 // Each stroke it tries a fan of angles about the way on, and a range of
 // powers, rolls each one out with the game's own physics (struck at the
@@ -30,7 +31,7 @@
 
 import { makeRound } from "../web/scripts/course.js";
 import { simulate, quantise, ballAt } from "../web/scripts/physics.js";
-import { daySeed } from "../web/scripts/daily.js";
+import { daySeed, weekSeed } from "../web/scripts/daily.js";
 import { MAX_STROKES, TILE } from "../web/scripts/constants.js";
 import { tileAt } from "../web/scripts/course.js";
 
@@ -99,14 +100,16 @@ export function playHole(hole) {
   return { strokes: MAX_STROKES, holed: false };
 }
 
-// Every hole of daily courses `from`..`to`: the ones the bot couldn't hole,
-// and its strokes against par.
-export function survey(from, to, { holes = 9, log = null } = {}) {
+// Every hole of daily courses `from`..`to` (or weekly tours, `weekly`): the
+// ones the bot couldn't hole, and its strokes against par.
+export function survey(from, to, { weekly = false, log = null } = {}) {
   const stuck = [];
   let strokes = 0,
     par = 0;
   for (let day = from; day <= to; day++) {
-    const round = makeRound(daySeed(day), holes);
+    const round = weekly
+      ? makeRound(weekSeed(day), 18, 1)
+      : makeRound(daySeed(day), 9);
     const line = [];
     round.forEach((h, i) => {
       const r = playHole(h);
@@ -115,21 +118,30 @@ export function survey(from, to, { holes = 9, log = null } = {}) {
       line.push(r.holed ? `${r.strokes}/${h.par}` : `X/${h.par}`);
       if (!r.holed) stuck.push({ day, hole: i + 1, name: h.name });
     });
-    log?.(`#${day}  ${line.join(" ")}`);
+    log?.(`${weekly ? "week " : "#"}${day}  ${line.join(" ")}`);
   }
   return { stuck, strokes, par };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const from = Number(process.argv[2] || 1),
-    to = Number(process.argv[3] || 60);
-  const { stuck, strokes, par } = survey(from, to, { log: console.log });
+  const args = process.argv.slice(2);
+  const weekly = args[0] === "--weekly";
+  if (weekly) args.shift();
+  const from = Number(args[0] || 1),
+    to = Number(args[1] || (weekly ? 12 : 60));
+  const { stuck, strokes, par } = survey(from, to, {
+    weekly,
+    log: console.log,
+  });
   console.log(
-    `\n${to - from + 1} courses: the bot went round in ${strokes} against par ${par}.`,
+    `\n${to - from + 1} ${weekly ? "tours" : "courses"}: the bot went round in ${strokes} against par ${par}.`,
   );
   if (stuck.length) {
     console.log("Holes it couldn't finish:");
-    for (const s of stuck) console.log(`  #${s.day} hole ${s.hole}: ${s.name}`);
+    for (const s of stuck)
+      console.log(
+        `  ${weekly ? "week " : "#"}${s.day} hole ${s.hole}: ${s.name}`,
+      );
     process.exitCode = 1;
   } else console.log("Every hole finished.");
 }

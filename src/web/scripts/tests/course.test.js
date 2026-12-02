@@ -327,3 +327,22 @@ function same(a, b) {
 function drop(k, v) {
   return k === "lookup" ? undefined : v;
 }
+
+test("the weekly tour is harder: longer holes, more in the way", () => {
+  let daily = 0,
+    weekly = 0,
+    hazards = 0,
+    tourHazards = 0;
+  const count = (h) =>
+    h.spinners.length + h.gates.length + h.waters.length + h.structures.length;
+  for (let w = 1; w <= 8; w++) {
+    const tour = makeRound(hash(`w${w}`), 18, 1);
+    const round = makeRound(hash(`w${w}`), 18);
+    weekly += tour.reduce((n, h) => n + h.tiles.length, 0);
+    daily += round.reduce((n, h) => n + h.tiles.length, 0);
+    tourHazards += tour.reduce((n, h) => n + count(h), 0);
+    hazards += round.reduce((n, h) => n + count(h), 0);
+  }
+  assert.ok(weekly > daily, `${weekly} tiles against ${daily}`);
+  assert.ok(tourHazards > hazards, `${tourHazards} hazards against ${hazards}`);
+});

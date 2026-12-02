@@ -21,7 +21,14 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { makeStore, recordDaily, streak, parseInitials } from "../scores.js";
+import {
+  makeStore,
+  recordDaily,
+  recordWeekly,
+  streak,
+  parseInitials,
+  flushPending,
+} from "../scores.js";
 
 const memory = () => {
   const m = new Map();
@@ -64,4 +71,40 @@ test("initials: three letters, nothing rude", () => {
   assert.equal(parseInitials(" jjf "), "JJF");
   assert.equal(parseInitials("ab"), null);
   assert.equal(parseInitials("ass"), null);
+});
+
+test("the weekly tour keeps your best round of the week, and sends it", () => {
+  const store = makeStore(memory());
+  const tour = (st) => ({ holes: [{ par: 70, strokes: st, shots: [] }] });
+  assert.equal(recordWeekly(store, 2, tour(80)), true);
+  assert.equal(recordWeekly(store, 2, tour(85)), false);
+  assert.equal(recordWeekly(store, 2, tour(74)), true);
+  assert.deepEqual(store.s.weeks[2], { st: 74, par: 70, rounds: 3 });
+  assert.deepEqual(store.s.pending, [{ week: 2, st: 74 }], "only the best");
+});
+
+test("waiting scores go to their own boards", async () => {
+  const store = makeStore(memory());
+  store.s.initials = "ACE";
+  recordDaily(store, 9, round(30));
+  recordWeekly(store, 2, round(72));
+  const sent = [];
+  const fetch = async (url, opts) => {
+    sent.push([url.replace(/^.*\/board/, "/board"), JSON.parse(opts.body)]);
+    return { ok: true, status: 200, json: async () => ({ url }) };
+  };
+  const last = await flushPending(store, {
+    fetch,
+    kind: "weekly",
+    base: "http://board.test",
+  });
+  assert.deepEqual(
+    sent.map(([u, b]) => [u, b.day ?? b.week, b.st]),
+    [
+      ["/board/daily", 9, 30],
+      ["/board/weekly", 2, 72],
+    ],
+  );
+  assert.match(last.url, /weekly/);
+  assert.deepEqual(store.s.pending, []);
 });

@@ -43,7 +43,7 @@ import { makeRound, heightAt, tileAt, blimpAt } from "./course.js";
 import { strike, step, quantise, ballAt } from "./physics.js";
 import { makeScene } from "./scene.js";
 import { holeBox, overheadView } from "./overview.js";
-import { dayNumber, daySeed, dayFromQuery } from "./daily.js";
+import { dayNumber, daySeed, dayFromQuery, weekOf, weekSeed } from "./daily.js";
 import { freshSeed } from "./rng.js";
 import {
   card,
@@ -58,6 +58,7 @@ import {
 import {
   makeStore,
   recordDaily,
+  recordWeekly,
   streak,
   readBoard,
   flushPending,
@@ -103,12 +104,14 @@ export function boot({ createRenderer, w = window }) {
   const view = makeScene(renderer);
 
   const today = dayFromQuery(w.location, env.DEV) ?? dayNumber();
+  const thisWeek = weekOf(today);
+  const WEEKLY_HOLES = 18;
   let challenge = challengeFrom(w.location);
 
   // ── State ──────────────────────────────────────────────────────────────────
   const G = {
-    mode: null, // "daily" | "free" | "challenge" | "room"
-    round: null, // {day, seed, holes: [hole…]}
+    mode: null, // "daily" | "weekly" | "free" | "challenge" | "room"
+    round: null, // {day, seed, week, holes: [hole…]}
     results: [], // per hole: {par, strokes, shots}
     hi: 0,
     hole: null,
@@ -185,13 +188,20 @@ export function boot({ createRenderer, w = window }) {
       ? `You went round in ${done.st} (${toPar(done.st, done.par)}). Play it again for fun.`
       : "Nine new holes, the same for everyone.";
     $("streak").textContent = streak(store, today);
+    const wk = store.s.weeks[thisWeek];
+    $("wNum").textContent = `#${thisWeek}`;
+    $("wSub").textContent = wk
+      ? `Your best this week: ${wk.st} (${toPar(wk.st, wk.par)}). Go again?`
+      : "Eighteen harder holes, new each Monday. Your best round counts.";
     if (challenge) {
       const st = challenge.holes.reduce((n, h) => n + holeStrokes(h), 0);
       $("bChallenge").classList.remove("hidden");
       $("chTitle").textContent = `Beat ${challenge.name}: ${st}`;
       $("chSub").textContent = challenge.day
         ? `on course #${challenge.day}, against their ball.`
-        : `on course ${seedCode(challenge.seed)}, against their ball.`;
+        : challenge.week
+          ? `on weekly tour #${challenge.week}, against their ball.`
+          : `on course ${seedCode(challenge.seed)}, against their ball.`;
     } else $("bChallenge").classList.add("hidden");
     showIdleHole();
   }
@@ -209,14 +219,19 @@ export function boot({ createRenderer, w = window }) {
   // ── Starting rounds ────────────────────────────────────────────────────────
   function startRound(
     mode,
-    { day = null, seed = null, holes = HOLES_DAILY } = {},
+    { day = null, seed = null, week = null, holes = HOLES_DAILY } = {},
   ) {
     initAudio();
     clearTimers();
     endRound();
     G.mode = mode;
-    const s = day ? daySeed(day) : seed >>> 0;
-    G.round = { day, seed: day ? null : s, holes: makeRound(s, holes) };
+    const s = day ? daySeed(day) : week ? weekSeed(week) : seed >>> 0;
+    G.round = {
+      day,
+      week,
+      seed: day || week ? null : s,
+      holes: makeRound(s, holes, week ? 1 : 0),
+    };
     G.results = [];
     showOnly(null);
     hud(true);
@@ -575,6 +590,7 @@ export function boot({ createRenderer, w = window }) {
       par = sum(holes.map((h) => h.par));
     const round = {
       day: G.round.day,
+      week: G.round.week,
       seed: G.round.seed,
       name: store.s.name || store.s.initials || "A friend",
       holes,
@@ -595,9 +611,17 @@ export function boot({ createRenderer, w = window }) {
     );
 
     const isToday = G.round.day === today;
-    let first = false;
+    const isWeek = G.round.week === thisWeek && G.mode !== "room";
+    let first = false,
+      best = false;
     if (isToday && G.mode !== "room") first = recordDaily(store, today, round);
-    if (G.round.day) {
+    if (isWeek) best = recordWeekly(store, thisWeek, round);
+    if (G.round.week) {
+      $("oThirdL").textContent = "Week's best";
+      $("oThird").textContent = store.s.weeks[G.round.week]?.st ?? "–";
+      $("oTitle").textContent =
+        `Weekly tour #${G.round.week}${best ? " — a new best!" : ""}`;
+    } else if (G.round.day) {
       $("oThirdL").textContent = "Streak";
       $("oThird").textContent = streak(store, today);
       $("oTitle").textContent =
@@ -632,40 +656,60 @@ export function boot({ createRenderer, w = window }) {
         : `${lobby.organiserName()} starts the next one.`;
     } else {
       $("oAgainB").textContent = "Play again";
-      $("oAgainS").textContent =
-        isToday && !first && G.mode !== "free"
+      $("oAgainS").textContent = isWeek
+        ? "Same tour. Your best round this week counts."
+        : isToday && !first && G.mode !== "free"
           ? "Same course. Your first round is the one that counts."
           : "Same course, new try.";
     }
-    if (isToday && G.mode !== "room") showDailyBoard();
+    if (isWeek) showBoard("weekly");
+    else if (isToday && G.mode !== "room") showBoard("daily");
     later(() => {
       showOnly("over");
     }, 900);
   }
 
-  async function showDailyBoard() {
+  // The round-over screen's board: today's, or this week's.
+  let overKind = "daily";
+  async function showBoard(kind = overKind) {
+    overKind = kind;
     if (!boardBase()) return;
     $("oDaily").classList.remove("hidden");
+    $("oBoardTitle").textContent =
+      kind === "weekly" ? "This week's board" : "Today's board";
     $("oInit").classList.toggle("hidden", !!store.s.initials);
     $("oBoard").innerHTML = `<li class="none">Loading…</li>`;
     try {
-      const r = (await flushPending(store)) || (await readBoard(store, today));
-      renderBoard($("oBoard"), r);
+      renderBoard($("oBoard"), await fetchBoard(kind), kind);
     } catch {
       $("oBoard").innerHTML =
         `<li class="none">The board can't be reached right now.</li>`;
     }
   }
 
-  // Today's par, for the board's "−3"s: the server keeps strokes only.
-  const todayPar = sum(
-    makeRound(daySeed(today), HOLES_DAILY).map((h) => h.par),
-  );
+  // Send what's waiting, and the board as it now stands.
+  async function fetchBoard(kind) {
+    const at = kind === "weekly" ? thisWeek : today;
+    return (
+      (await flushPending(store, { kind })) ||
+      (await readBoard(store, at, { kind }))
+    );
+  }
 
-  function renderBoard(list, r) {
+  // Today's par and this week's, for the boards' "−3"s: the server keeps
+  // strokes only.
+  const pars = {
+    daily: sum(makeRound(daySeed(today), HOLES_DAILY).map((h) => h.par)),
+    weekly: sum(
+      makeRound(weekSeed(thisWeek), WEEKLY_HOLES, 1).map((h) => h.par),
+    ),
+  };
+
+  function renderBoard(list, r, kind = "daily") {
+    const par = pars[kind];
     list.textContent = "";
     if (!r || !r.top?.length) {
-      list.innerHTML = `<li class="none">Nobody on today's board yet.</li>`;
+      list.innerHTML = `<li class="none">Nobody on ${kind === "weekly" ? "this week's" : "today's"} board yet.</li>`;
       return;
     }
     const mine = r.me?.rank;
@@ -674,7 +718,7 @@ export function boot({ createRenderer, w = window }) {
       if (mine === i + 1) li.className = "mine";
       li.innerHTML = `<span class="rk">${i + 1}</span><span class="nm"></span><em></em><b></b>`;
       li.querySelector(".nm").textContent = e.n;
-      li.querySelector("em").textContent = toPar(e.st, todayPar);
+      li.querySelector("em").textContent = toPar(e.st, par);
       li.querySelector("b").textContent = e.st;
       list.append(li);
     });
@@ -684,7 +728,7 @@ export function boot({ createRenderer, w = window }) {
       li.className = "mine";
       li.innerHTML = `<span class="rk">${r.me.rank}</span><span class="nm"></span><em></em><b></b>`;
       li.querySelector(".nm").textContent = r.me.n;
-      li.querySelector("em").textContent = toPar(r.me.st, todayPar);
+      li.querySelector("em").textContent = toPar(r.me.st, par);
       li.querySelector("b").textContent = r.me.st;
       list.append(li);
     }
@@ -1202,10 +1246,14 @@ export function boot({ createRenderer, w = window }) {
   // ── Buttons ────────────────────────────────────────────────────────────────
   const click = (id, fn) => $(id).addEventListener("click", fn);
   click("bDaily", () => startRound("daily", { day: today }));
+  click("bWeekly", () =>
+    startRound("weekly", { week: thisWeek, holes: WEEKLY_HOLES }),
+  );
   click("bChallenge", () =>
     startRound("challenge", {
       day: challenge.day,
       seed: challenge.seed,
+      week: challenge.week,
       holes: challenge.holes.length,
     }),
   );
@@ -1237,7 +1285,7 @@ export function boot({ createRenderer, w = window }) {
   click("setBack", title);
   click("bControls", () => showOnly("controls"));
   click("ctBack", title);
-  click("bScores", openScores);
+  click("bScores", () => openScores());
   click("scBack", title);
   click("bMute", toggleMute);
   click("bMutePause", toggleMute);
@@ -1271,7 +1319,12 @@ export function boot({ createRenderer, w = window }) {
       return;
     }
     const r = G.round;
-    startRound(G.mode, { day: r.day, seed: r.seed, holes: r.holes.length });
+    startRound(G.mode, {
+      day: r.day,
+      seed: r.seed,
+      week: r.week,
+      holes: r.holes.length,
+    });
   });
   const saveInitials = (input, then) => {
     const v = parseInitials($(input).value);
@@ -1284,25 +1337,38 @@ export function boot({ createRenderer, w = window }) {
     store.save();
     then();
   };
-  click("oInitSave", () => saveInitials("oInitials", showDailyBoard));
-  click("scSave", () => saveInitials("scInitials", openScores));
+  click("oInitSave", () => saveInitials("oInitials", () => showBoard()));
+  click("scSave", () => saveInitials("scInitials", () => openScores()));
+  for (const b of $("scKind").querySelectorAll("button"))
+    b.addEventListener("click", () => openScores(b.dataset.kind));
 
-  async function openScores() {
+  let scoresKind = "daily";
+  async function openScores(kind = scoresKind) {
+    scoresKind = kind;
     showOnly("scores");
-    $("scTitle").textContent = `Today's board · #${today}`;
+    for (const b of $("scKind").querySelectorAll("button"))
+      b.classList.toggle("on", b.dataset.kind === kind);
+    const weekly = kind === "weekly";
+    $("scTitle").textContent = weekly
+      ? `Weekly tour · #${thisWeek}`
+      : `Today's board · #${today}`;
+    $("scNote").textContent = weekly
+      ? "Fewest strokes on this week's tour. Your best round counts."
+      : "Fewest strokes on Today's course. Your first round counts.";
     $("scInitials").value = store.s.initials || "";
     const list = $("scList");
     if (!boardBase()) {
-      const mine = Object.entries(store.s.days)
+      const mine = Object.entries(weekly ? store.s.weeks : store.s.days)
         .sort((a, b) => b[0] - a[0])
         .slice(0, 7);
       list.innerHTML = mine.length
         ? ""
-        : `<li class="none">Finish Today's course and your rounds show here.</li>`;
+        : `<li class="none">Finish ${weekly ? "a weekly tour" : "Today's course"} and your rounds show here.</li>`;
       for (const [d, r] of mine) {
         const li = doc.createElement("li");
         li.innerHTML = `<span class="rk"></span><span class="nm"></span><em></em><b></b>`;
-        li.querySelector(".nm").textContent = `Course #${d}`;
+        li.querySelector(".nm").textContent =
+          `${weekly ? "Week" : "Course"} #${d}`;
         li.querySelector("em").textContent = toPar(r.st, r.par);
         li.querySelector("b").textContent = r.st;
         list.append(li);
@@ -1314,10 +1380,7 @@ export function boot({ createRenderer, w = window }) {
     $("scMsg").textContent = "";
     list.innerHTML = `<li class="none">Loading…</li>`;
     try {
-      renderBoard(
-        list,
-        (await flushPending(store)) || (await readBoard(store, today)),
-      );
+      renderBoard(list, await fetchBoard(kind), kind);
     } catch {
       list.innerHTML = `<li class="none">The board can't be reached right now.</li>`;
     }
@@ -1370,6 +1433,7 @@ export function boot({ createRenderer, w = window }) {
     title,
     ballScreen: () => ballScreen(),
     hole: (i) => startHole(i),
+    roundOver: () => roundOver(),
   };
   // A handle for the browser play-tests (and a curious developer's console).
   if (env.DEV || /[?&]debug\b/.test(w.location.search)) w.__putt = api;

@@ -61,7 +61,9 @@ export function toPar(strokes, par) {
 export function roundTitle(round) {
   return round.day
     ? `Putt Hippo #${round.day}`
-    : `Putt Hippo · course ${seedCode(round.seed)}`;
+    : round.week
+      ? `Putt Hippo · weekly tour #${round.week}`
+      : `Putt Hippo · course ${seedCode(round.seed)}`;
 }
 
 // The text to share: title and total, the squares (nine to a row), and the
@@ -90,14 +92,19 @@ export const parseSeedCode = (s) =>
 
 // ── The challenge link ───────────────────────────────────────────────────────
 //
-//   1|d42|Jason|a,p,k,x,z,f/…;…        (d42: daily #42; sF00DCAFE: free seed)
+//   1|d42|Jason|a,p,k,x,z,f/…;…        (d42: daily #42; sF00DCAFE: free seed;
+//                                        w3: the weekly tour of week #3)
 //
 // Numbers are integers: angle and power in thousandths, positions in
 // hundredths. f is how the putt ended: c in the cup, w in the water, r at
 // rest. A hole whose ball was picked up (MAX_STROKES) ends without a c.
 
 export function encodeRound(round) {
-  const course = round.day ? `d${round.day}` : `s${seedCode(round.seed)}`;
+  const course = round.day
+    ? `d${round.day}`
+    : round.week
+      ? `w${round.week}`
+      : `s${seedCode(round.seed)}`;
   const holes = round.holes.map((h) =>
     h.shots
       .map((s) =>
@@ -128,8 +135,10 @@ export function decodeRound(code) {
     const n = Number(count);
     if (!Number.isInteger(n) || n < 1 || n > 18) return null;
     let day = null,
-      seed = null;
+      seed = null,
+      week = null;
     if (/^d\d{1,5}$/.test(course)) day = Number(course.slice(1));
+    else if (/^w\d{1,4}$/.test(course)) week = Number(course.slice(1));
     else if (/^s[0-9A-F]{8}$/.test(course))
       seed = parseSeedCode(course.slice(1));
     else return null;
@@ -154,7 +163,7 @@ export function decodeRound(code) {
         : [],
     );
     if (holes.length !== n) return null;
-    return { day, seed, name: name || "A friend", holes };
+    return { day, seed, week, name: name || "A friend", holes };
   } catch {
     return null;
   }
