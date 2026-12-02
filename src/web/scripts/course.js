@@ -46,7 +46,7 @@ import { TILE, STEP_H, WALL_R, BALL_R } from "./constants.js";
 export const DOOR_W = 0.62; // about 6 in, three and a half balls
 export const STRUCT_FRONT = -0.8; // the door wall, along the lane from the tile centre
 export const STRUCT_BACK = 0.8;
-export const FACE_R = 0.06; // the walls' collision thickness
+export const FACE_R = 0.04; // the walls' collision thickness
 export const BRIDGE = { half: 0.6, span: 1.3, hump: 0.3 };
 const KINDS = {
   windmill: { doors: [[0], [-1.2, 0, 1.2]] },
@@ -250,7 +250,7 @@ export function makeHole(seed, index = 0, total = 9) {
       for (let k = 0; k < n; k++) {
         const [a, s] = spots.splice(r.int(0, spots.length - 1), 1)[0];
         const [x, z] = at(a, s);
-        bumpers.push({ x, z, r: 0.32 });
+        bumpers.push({ x, z, r: 0.22 });
       }
     } else if (f === "spinner") {
       moving++;
@@ -259,11 +259,11 @@ export function makeHole(seed, index = 0, total = 9) {
         x,
         z,
         half: 1.55,
-        r: 0.12,
+        r: 0.07,
         w: r.range(1.0, 1.8) * (r.chance(0.5) ? 1 : -1),
         phase: r.range(0, Math.PI * 2),
       });
-      bumpers.push({ x, z, r: 0.24, hub: true });
+      bumpers.push({ x, z, r: 0.16, hub: true });
     } else if (f === "gate") {
       moving++;
       const [x, z] = at(r.range(-0.4, 0.4), 0);
@@ -272,7 +272,7 @@ export function makeHole(seed, index = 0, total = 9) {
         z,
         axis: cross,
         half: 0.9,
-        r: 0.22,
+        r: 0.12,
         amp: 0.72,
         w: r.range(1.2, 2.2),
         phase: r.range(0, Math.PI * 2),

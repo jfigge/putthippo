@@ -62,7 +62,7 @@ test("course #1 is the course #1 everyone played", () => {
 // realism pass (features/realism.md, December 2026): real-sized ball, cup
 // and doors, slimmer rails, longer holes. Agreed with the owner that days
 // #1–#4's courses change, and their old links no longer replay.
-const PINNED_DAY1 = 2816793068;
+const PINNED_DAY1 = 2438309861;
 
 test("rng: integer arithmetic, so every engine agrees", () => {
   const r = mulberry32(42);

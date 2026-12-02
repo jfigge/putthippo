@@ -174,7 +174,9 @@ wheel (Keep's yellow at 50, Scan's green at 94), at Duel Hippo's contrast
 in the cup and a ball, on the snout.
 
 The 3D: low-poly, flat-shaded trees, rocks and grazing hippos around the
-lane; felt tiles in alternating greens; white rails with red tops.
+lane; felt tiles in alternating greens; slim white rails (1.5 in) with red
+tops. The line art is thin: rails, posts, blades, gates, door frames and
+trim are all sized against the real ball, not a toy one.
 
 ## Later
 

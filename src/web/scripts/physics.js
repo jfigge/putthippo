@@ -118,7 +118,7 @@ function* capsules(hole, k) {
     if (blimpAt(b, k).leg !== "dock") {
       const [ax, az] = ex(b.c - b.ramp.half - 0.02),
         [bx, bz] = ex(b.c + b.ramp.half + 0.02);
-      yield { ax, az, bx, bz, r: 0.1, kind: "wall", e: E_WALL };
+      yield { ax, az, bx, bz, r: 0.06, kind: "wall", e: E_WALL };
     }
     // The ledge out of the corner: open going down, a wall coming back.
     const f = b.flap.dir,
@@ -146,7 +146,7 @@ function* capsules(hole, k) {
       az: st.z + st.dir[1] * a - st.cross[1] * h,
       bx: st.x + st.dir[0] * a + st.cross[0] * h,
       bz: st.z + st.dir[1] * a + st.cross[1] * h,
-      r: 0.08,
+      r: 0.05,
       kind: "sail",
       e: E_WALL,
     };

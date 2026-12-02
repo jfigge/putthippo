@@ -26,8 +26,8 @@
 // ── The course ───────────────────────────────────────────────────────────────
 export const TILE = 4; // one lane tile, edge to edge
 export const STEP_H = 0.9; // the rise of one ramp
-export const WALL_R = 0.14; // half a rail's thickness, as a capsule
-export const WALL_H = 0.38; // how far a rail stands above the felt
+export const WALL_R = 0.08; // half a rail's thickness, as a capsule (1.5 in)
+export const WALL_H = 0.28; // how far a rail stands above the felt
 export const HOLES_DAILY = 9;
 export const HOLES_FREE = [9, 18];
 export const MAX_STROKES = 8; // a hole picks you up after this many
