@@ -24,6 +24,9 @@
 //   GET /board/daily  a day's board: ?day=<n> (default today), ?id= adds
 //                     that player's place
 //   POST /board/daily a finished round: {id, n, day, st}; answers as GET does
+//   GET /board/weekly the weekly tour's board: ?week=<n> (default this
+//                     week), ?id= adds that player's place
+//   POST /board/weekly a finished tour: {id, n, week, st}; the best stands
 //   GET /             a line of text, to show the server is up
 //
 // Each room is a Durable Object named by its code, so every player reaches
@@ -34,8 +37,9 @@
 // minute — so it needs no peer-to-peer connections. room.js has the rules
 // (the same as Duel Hippo's, which also carries WebRTC handshakes).
 //
-// The daily board is one more Durable Object, a single one named "daily",
-// so every player reads and writes the same table. board.js has its rules.
+// The boards are one more Durable Object, a single one named "daily" (it
+// keeps the weekly board's table too), so every player reads and writes
+// the same tables. board.js has their rules.
 
 import { DurableObject } from "cloudflare:workers";
 import {
@@ -49,8 +53,14 @@ import {
   joinCode,
   CLOSE,
 } from "./room.js";
-import { makeBoard, parseId, parseDay, parseSubmit } from "./board.js";
-import { utcDayNumber } from "../web/scripts/daily.js";
+import {
+  makeBoard,
+  parseId,
+  parseDay,
+  parseWeek,
+  parseSubmit,
+} from "./board.js";
+import { utcDayNumber, utcWeekNumber } from "../web/scripts/daily.js";
 
 const TEXT = { "content-type": "text/plain; charset=utf-8" };
 
@@ -102,7 +112,10 @@ export default {
       );
     }
 
-    if (url.pathname === "/board/daily") return scoreboard(request, url, env);
+    if (url.pathname === "/board/daily")
+      return scoreboard(request, url, env, "daily");
+    if (url.pathname === "/board/weekly")
+      return scoreboard(request, url, env, "weekly");
 
     if (url.pathname === "/")
       return new Response("Putt Hippo match server\n", { headers: TEXT });
@@ -113,15 +126,23 @@ export default {
 const room = (env, code) => env.ROOMS.get(env.ROOMS.idFromName(code));
 const board = (env) => env.BOARD.get(env.BOARD.idFromName("daily"));
 
-async function scoreboard(request, url, env) {
+// Each board's query key, its default (now) and how it is checked.
+const BOARDS = {
+  daily: { key: "day", now: utcDayNumber, parse: parseDay },
+  weekly: { key: "week", now: utcWeekNumber, parse: parseWeek },
+};
+
+async function scoreboard(request, url, env, kind) {
+  const B = BOARDS[kind];
   if (request.method === "OPTIONS")
     return new Response(null, { status: 204, headers: CORS });
   if (request.method === "GET") {
-    const q = url.searchParams.get("day");
-    const day = q === null ? utcDayNumber() : parseDay(q);
-    if (day === null) return json({ error: "that day's board is closed" }, 400);
+    const q = url.searchParams.get(B.key);
+    const at = q === null ? B.now() : B.parse(q);
+    if (at === null)
+      return json({ error: `that ${B.key}'s board is closed` }, 400);
     return json(
-      await board(env).read(day, parseId(url.searchParams.get("id"))),
+      await board(env).read(at, parseId(url.searchParams.get("id")), kind),
     );
   }
   if (request.method !== "POST") return json({ error: "method" }, 405);
@@ -133,9 +154,9 @@ async function scoreboard(request, url, env) {
   } catch {
     return json({ error: "not JSON" }, 400);
   }
-  const { entry, error } = parseSubmit(body);
+  const { entry, error } = parseSubmit(body, Date.now(), kind);
   if (error) return json({ error }, 400);
-  return json(await board(env).submit(entry));
+  return json(await board(env).submit(entry, kind));
 }
 
 // The scoreboard's table, in the object's own SQLite database. Its methods
@@ -143,17 +164,20 @@ async function scoreboard(request, url, env) {
 export class Board extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    this.board = makeBoard((sql, ...binds) =>
-      ctx.storage.sql.exec(sql, ...binds).toArray(),
-    );
+    const query = (sql, ...binds) =>
+      ctx.storage.sql.exec(sql, ...binds).toArray();
+    this.boards = {
+      daily: makeBoard(query, "daily"),
+      weekly: makeBoard(query, "weekly"),
+    };
   }
 
-  read(day, id) {
-    return this.board.read(day, id);
+  read(at, id, kind = "daily") {
+    return this.boards[kind].read(at, id);
   }
 
-  submit(entry) {
-    return this.board.submit(entry);
+  submit(entry, kind = "daily") {
+    return this.boards[kind].submit(entry);
   }
 }
 

@@ -42,6 +42,17 @@ export const utcDayNumber = (ms = Date.now()) =>
 // The seed a day's course is laid out from.
 export const daySeed = (day) => hash(`putthippo-daily-${day}`);
 
+// Weeks, for the weekly tour: Monday to Sunday in the same local calendar.
+// Week #1 starts on Monday 30 November 2026, course #3 (the two days before
+// it are week #0).
+export const weekOf = (day) => Math.floor((day + 4) / 7);
+export const weekNumber = (date = new Date()) => weekOf(dayNumber(date));
+export const utcWeekNumber = (ms = Date.now()) => weekOf(utcDayNumber(ms));
+// The first and last day numbers of week w.
+export const weekDays = (w) => [7 * w - 4, 7 * w + 2];
+// The seed a week's tour is laid out from.
+export const weekSeed = (w) => hash(`putthippo-weekly-${w}`);
+
 // A dev build may be asked for another day's course (make web DAY=n), to see
 // it before players do. A built game ignores the request.
 export function dayFromQuery(loc, dev) {
