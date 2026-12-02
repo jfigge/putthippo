@@ -33,8 +33,9 @@
 // the same one wherever in the world they connect from. It uses the
 // WebSocket Hibernation API: between messages the object sleeps and costs
 // nothing, which is what keeps a free game free. Putt Hippo relays all of a
-// room's messages — a putt as it is struck and where it stopped, a few a
-// minute — so it needs no peer-to-peer connections. room.js has the rules
+// room's messages — each putt, the organiser's clock and its word on where
+// the balls stopped, a few a minute — so it needs no peer-to-peer
+// connections. room.js has the rules
 // (the same as Duel Hippo's, which also carries WebRTC handshakes).
 //
 // The boards are one more Durable Object, a single one named "daily" (it

@@ -165,10 +165,27 @@ between two engines can never leave the ghost somewhere the sender wasn't.
 
 Rooms are Duel Hippo's, four-letter codes on the same Worker code, up to
 eight seats. A round sends a few messages a minute, so everything goes
-through the room's relay and there is no WebRTC. Each putt is announced as it
-is struck (so everyone sees it roll) and again where it stopped (the truth).
-The organiser — the longest in the room — picks Today's course or a new one,
-and 9 or 18 holes. Balls don't collide with each other.
+through the room's relay and there is no WebRTC. The organiser — the longest
+in the room — picks Today's course or a new one, and 9 or 18 holes.
+
+Everyone putts at once, from their own spot across the tee, and the balls
+hit each other (equal masses, restitution 0.9). It runs in lockstep:
+
+- Each putt is sent as its direction, its power and the tick it is to be
+  struck at: a fifth of a second (24 ticks) after it was made, on every
+  machine, so it has reached everyone by then and balls meet at the same
+  moment everywhere. Every machine runs the same simulation of every ball;
+  the server only relays.
+- The organiser keeps the room's clock; the others ask it the time every
+  couple of seconds. A putt that arrives late anyway is played by rolling
+  back to its tick and replaying the few seconds since.
+- Fixed steps, a fixed order (putts, rolls, contacts, all in seat order) and
+  nothing random during play. To cover last-bit differences between
+  devices, the organiser says where every ball is once they have all
+  stopped, and everyone puts them there.
+- A ball knocked into the water goes back where it lay, with no stroke; one
+  knocked into the cup counts. Holed and picked-up balls leave the course.
+- Challenge ghosts are unchanged, and don't collide.
 
 ## The daily board
 

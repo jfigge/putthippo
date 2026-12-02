@@ -23,14 +23,15 @@
 // updates a second. A round of mini golf sends a handful of messages a
 // minute — a putt as it is struck, and where it stopped — so Putt Hippo
 // sends everything through the room's relay (server/room.js, its `g`
-// envelope) and needs no peer connections at all. Each putt is rolled out on
-// every machine from its angle, power and hole tick (physics.js), and then
-// put where its owner says it stopped.
+// envelope) and needs no peer connections at all. Every machine rolls every
+// ball, in lockstep, from each putt's angle, power and tick (lockstep.js).
 //
 // The organiser is whoever has been in the room longest, as in Duel Hippo:
-// the server lists peers in arrival order.
+// the server lists peers in arrival order. In a round the organiser is the
+// authority: its clock is the room's, and where it says the balls stopped
+// is where they are (lockstep.js).
 
-export const PROTO = 1;
+export const PROTO = 2;
 
 export function joinRoom({
   url,

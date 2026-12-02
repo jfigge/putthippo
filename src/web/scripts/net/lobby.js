@@ -25,19 +25,32 @@
 //   {k:"hi", v, name}                 who I am; sent on arrival and to each
 //                                     newcomer
 //   {k:"setup", course, holes}        the organiser's choice, as it changes
-//   {k:"start", seed, day, holes}     the organiser starts a round
-//   {k:"shot", h, a, p, t, x, z}      a putt struck on hole h at tick t from
-//                                     (x, z) — game.js
-//   {k:"rest", h, x, z, f, s, done}   where it stopped, strokes so far, and
-//                                     whether the hole is finished — game.js
+//   {k:"start", seed, day, holes, t} the organiser starts a round; its
+//                                     first hole starts at room tick t
+//   {k:"ping", n}                     to the organiser: what's the time?
+//   {k:"pong", n, t}                  the organiser's room tick, in answer
+//   {k:"shot", h, a, p, t}            a putt on hole h, to be struck at the
+//                                     hole's tick t — game.js, lockstep.js
+//   {k:"fix", h, t, b}                the organiser, once every ball has
+//                                     stopped: where each one was at tick t,
+//                                     [[seat, x, z, strokes, out]…]
+//   {k:"next", h, t, s}               the organiser: hole h (or the end of
+//                                     the round) starts at room tick t; s is
+//                                     the hole just played, [[seat, strokes]…]
+//
+// The organiser is the authority: it keeps the room's clock (net/clock.js)
+// and its fixes are where the balls are.
 //
 // A newer or older build (a different `v`) is told so and kept out of the
 // round rather than let in to misbehave.
 
 import { joinRoom, PROTO } from "./room.js";
+import { makeClock } from "./clock.js";
 import { serverUrl, serverHint } from "./config.js";
 import { freshSeed } from "../rng.js";
 import { PLAYER_COLORS } from "../constants.js";
+
+const START_TICKS = 180; // a round starts a second and a half after "start"
 
 export function makeLobby({
   doc,
@@ -54,6 +67,17 @@ export function makeLobby({
   const players = new Map(); // seat → {name, v, color}
   const setup = { course: "daily", holes: 9 };
   let playing = false;
+  // The room's clock, set from the organiser's answers to our pings.
+  let clock = makeClock();
+  let pinger = null;
+  const pings = new Map(); // n → when we sent it
+  let pingN = 0;
+  function ping() {
+    if (!conn || conn.isOrganiser()) return;
+    pings.set(++pingN, clock.now());
+    pings.delete(pingN - 8);
+    conn.send({ k: "ping", n: pingN }, conn.organiser());
+  }
 
   const say = (text, bad = false) => {
     $("onMsg").textContent = text;
@@ -112,6 +136,11 @@ export function makeLobby({
         ? ""
         : "Give your friends this code.";
       conn.send({ k: "hi", v: PROTO, name: myName() });
+      // The first in keeps the clock; everyone after asks it the time.
+      clock = makeClock();
+      clearInterval(pinger);
+      pinger = setInterval(ping, 2000);
+      ping();
       render();
     } else if (e.type === "peer") {
       conn.send({ k: "hi", v: PROTO, name: myName() }, e.seat);
@@ -140,6 +169,14 @@ export function makeLobby({
         render();
       } else if (m.k === "start" && e.from === conn.organiser()) {
         begin(m);
+      } else if (m.k === "ping" && conn.isOrganiser()) {
+        conn.send({ k: "pong", n: m.n, t: clock.tick() }, e.from);
+      } else if (m.k === "pong" && e.from === conn.organiser()) {
+        const sent = pings.get(m.n);
+        if (sent !== undefined && Number.isFinite(m.t)) {
+          pings.delete(m.n);
+          clock.heard(m.t, sent);
+        }
       } else onGame(e.from, m);
     } else if (e.type === "error") {
       say(e.text + serverHint(), true);
@@ -204,10 +241,13 @@ export function makeLobby({
   // The organiser starts a round, on Today's course or a new one.
   function start() {
     if (!conn?.isOrganiser()) return;
+    // The first hole starts a moment from now, so the message is everywhere
+    // by then.
+    const t = clock.tick() + START_TICKS;
     const m =
       setup.course === "daily"
-        ? { k: "start", day: today, seed: null, holes: 9 }
-        : { k: "start", day: null, seed: freshSeed(), holes: setup.holes };
+        ? { k: "start", day: today, seed: null, holes: 9, t }
+        : { k: "start", day: null, seed: freshSeed(), holes: setup.holes, t };
     conn.send(m);
     begin(m);
   }
@@ -219,10 +259,13 @@ export function makeLobby({
       day: Number.isInteger(m.day) ? m.day : null,
       seed: Number.isInteger(m.seed) ? m.seed >>> 0 : null,
       holes: m.holes === 18 ? 18 : 9,
+      t: Number.isInteger(m.t) ? m.t : clock.tick(),
     });
   }
 
   function drop() {
+    clearInterval(pinger);
+    pinger = null;
     conn?.close();
     conn = null;
     playing = false;
@@ -257,6 +300,9 @@ export function makeLobby({
     leave: () => drop(),
     close: () => screen.classList.add("hidden"),
     send: (m) => conn?.send(m),
+    // The room's tick now.
+    tick: () => clock.tick(),
+    organiser: () => conn?.organiser(),
     get on() {
       return !!conn && playing;
     },

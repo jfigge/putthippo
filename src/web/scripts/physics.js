@@ -41,6 +41,7 @@ import {
   SAND,
   E_WALL,
   E_BUMPER,
+  E_BALL,
   CAPTURE,
   PULL,
   STOP,
@@ -49,6 +50,7 @@ import {
   MIN_POWER,
   Q_ANGLE,
   Q_POWER,
+  MAX_STROKES,
 } from "./constants.js";
 import {
   tileAt,
@@ -249,6 +251,14 @@ const inside = (list, x, z) =>
 // One step of DT. Mutates and returns the putt.
 export function step(putt) {
   if (putt.done) return putt;
+  if (move(putt)) settle(putt);
+  return putt;
+}
+
+// The first half of a step: the ball rolls, and hits what it hits. False
+// if it is out of play for the step (aboard the blimp, inside a structure,
+// or just through a door), so there is nothing to settle.
+function move(putt) {
   const h = putt.hole;
   const k = putt.k + putt.ticks;
   putt.hits.length = 0;
@@ -268,15 +278,15 @@ export function step(putt) {
       putt.vz = b.push[1] * 1.4;
       putt.hits.push("drop");
     }
-    return putt;
+    return false;
   }
 
   // Inside a structure: nothing to see until it comes out of its exit.
   if (putt.tunnel) {
     putt.ticks++;
-    if (--putt.tunnel.left > 0) return putt;
+    if (--putt.tunnel.left > 0) return false;
     emerge(putt);
-    return putt;
+    return false;
   }
 
   // Gravity down a ramp, then rolling resistance against the motion.
@@ -308,13 +318,20 @@ export function step(putt) {
   hitAll(putt, h, k);
   if (enterDoor(putt) || board(putt, k)) {
     putt.ticks++;
-    return putt;
+    return false;
   }
 
   putt.ticks++;
-  speed = Math.hypot(putt.vx, putt.vz);
-  const flat = sx === 0 && sz === 0;
+  putt.flat = sx === 0 && sz === 0;
+  return true;
+}
 
+// The second half: has it dropped, gone in the water, off the lane, or
+// stopped?
+function settle(putt) {
+  const h = putt.hole;
+  const speed = Math.hypot(putt.vx, putt.vz);
+  const flat = putt.flat;
   if (
     Math.hypot(h.cup.x - putt.x, h.cup.z - putt.z) < CUP_R - BALL_R * 0.35 &&
     speed < CAPTURE
@@ -508,3 +525,144 @@ export function simulate(hole, ball, shot, k) {
 }
 
 export const ballY = (hole, x, z) => heightAt(hole, x, z);
+
+// ── A room's balls, together ────────────────────────────────────────────────
+//
+// In a room every ball is on the course at once and they can hit each
+// other, so they are stepped together on one clock: the world. Each body is
+// a putt (above) that is `done` while it rests, plus whose it is (`seat`),
+// its strokes, and whether it is out of the hole (`out`: 1 holed, 2 picked
+// up). Every machine steps the same world from the same putts at the same
+// ticks (net/lockstep.js); a step is fixed in its order — the tick's putts
+// in seat order, every ball's move, the contacts pair by pair in seat
+// order, then every ball's settle — and draws on nothing but its inputs.
+
+// A world for `hole`, a ball for each seat at its spot [{seat, x, z}].
+export function makeWorld(hole, spots) {
+  return {
+    hole,
+    k: 0,
+    balls: [...spots]
+      .sort((a, b) => a.seat - b.seat)
+      .map(({ seat, x, z }) => ({
+        ...strike(hole, ballAt(x, z), { a: 0, p: 0 }, 0),
+        done: true,
+        result: "rest",
+        seat,
+        strokes: 0,
+        out: 0,
+        byShot: false,
+      })),
+    events: [],
+  };
+}
+
+export const bodyOf = (world, seat) => world.balls.find((b) => b.seat === seat);
+
+// One tick: `shots` [{seat, a, p}] are struck at its start. Afterwards
+// world.events holds what happened, for sounds: {seat, hits} and
+// {seat, result, byShot} as a ball comes to rest.
+export function worldStep(world, shots = []) {
+  const k = world.k;
+  const ev = (world.events = []);
+  for (const s of [...shots].sort((a, b) => a.seat - b.seat)) {
+    const b = bodyOf(world, s.seat);
+    if (!b || b.out) continue;
+    Object.assign(b, strike(world.hole, b, s, k), { byShot: true });
+    b.strokes++;
+  }
+  const free = world.balls.map((b) => !b.done && !b.out && move(b));
+  const list = world.balls;
+  for (let i = 0; i < list.length; i++)
+    for (let j = i + 1; j < list.length; j++)
+      contact(world, list[i], list[j], k);
+  list.forEach((b, i) => {
+    if (b.hits.length) ev.push({ seat: b.seat, hits: [...b.hits] });
+    if (!free[i] || b.done) return;
+    settle(b);
+    if (b.done) rested(b, ev);
+  });
+  world.k++;
+  return world;
+}
+
+function rested(b, ev) {
+  // Knocked into the water by someone else's ball: put back, no stroke.
+  if ((b.result === "water" || b.result === "fell") && b.byShot) b.strokes++;
+  if (b.result === "cup") b.out = 1;
+  else if (b.strokes >= MAX_STROKES) {
+    b.strokes = MAX_STROKES;
+    b.out = 2;
+  }
+  ev.push({ seat: b.seat, result: b.result, byShot: b.byShot, out: b.out });
+}
+
+// Two balls touching: pushed apart, and an impulse along the line between
+// them, as two equal masses. A ball at rest is woken; a ball inside a
+// structure, aboard the blimp or out of the hole is in nobody's way.
+function contact(world, a, b, k) {
+  if (a.out || b.out || a.tunnel || b.tunnel || a.ride || b.ride) return;
+  if (a.done && b.done) return;
+  let nx = b.x - a.x,
+    nz = b.z - a.z;
+  const d = Math.hypot(nx, nz);
+  const reach = BALL_R * 2;
+  if (d >= reach) return;
+  if (d < 1e-9) {
+    nx = 1;
+    nz = 0;
+  } else {
+    nx /= d;
+    nz /= d;
+  }
+  for (const body of [a, b]) if (body.done) wake(body, k + 1);
+  const push = (reach - d) / 2;
+  a.x -= nx * push;
+  a.z -= nz * push;
+  b.x += nx * push;
+  b.z += nz * push;
+  const vn = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
+  if (vn <= 0) return;
+  const j = ((1 + E_BALL) / 2) * vn;
+  a.vx -= j * nx;
+  a.vz -= j * nz;
+  b.vx += j * nx;
+  b.vz += j * nz;
+  if (vn > 0.4) {
+    a.hits.push("ball");
+    b.hits.push("ball");
+  }
+}
+
+// A resting ball set rolling by another: from where it lay, on the world's
+// clock, and not by its own putt.
+function wake(b, k) {
+  Object.assign(b, {
+    from: { x: b.x, z: b.z },
+    k,
+    ticks: 0,
+    done: false,
+    result: null,
+    byShot: false,
+  });
+}
+
+// A copy of the world's state, to roll back to; and back to it.
+export function snapshot(world) {
+  return {
+    k: world.k,
+    balls: world.balls.map((b) => ({
+      ...b,
+      from: { ...b.from },
+      tunnel: b.tunnel && { ...b.tunnel },
+      ride: b.ride && { ...b.ride },
+      hits: [],
+    })),
+  };
+}
+export function restore(world, snap) {
+  const s = snapshot(snap);
+  world.k = s.k;
+  world.balls = s.balls;
+  world.events = [];
+}

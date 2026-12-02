@@ -46,6 +46,7 @@ export const DRAG = 0.245; // and a little that grows with speed, per second
 export const SAND = 5; // sand multiplies rolling resistance by this
 export const E_WALL = 0.72; // restitution off a rail
 export const E_BUMPER = 0.95; // off a bumper post: livelier
+export const E_BALL = 0.9; // one ball off another, in a room
 export const CAPTURE = 5; // slower than this over the cup and it drops
 export const PULL = 0.9; // the cup's lip draws a slow ball in, units a second²
 export const STOP = 0.06; // slower than this on the flat and it has stopped
