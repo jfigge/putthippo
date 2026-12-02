@@ -26,6 +26,7 @@
 // the one that counts, as in Wordle: play it again for fun, but the board
 // and the streak keep the first. The weekly tour is the other way about:
 // play it as often as you like, and your best round of the week counts.
+// A tour left part way is kept too (`tour`), to pick up later that week.
 //
 // The boards live on the match server (server/board.js). A score that
 // cannot be sent yet (offline, or no initials) waits here and goes with the
@@ -130,6 +131,47 @@ export function recordWeekly(store, week, round) {
   }
   save();
   return best;
+}
+
+// A weekly tour left part way, to pick up later in the same week: the holes
+// finished so far ({par, strokes, shots} each, shots kept for the card's
+// link), and the hole being played, if it was left with strokes on it. That
+// one is {strokes, shots, k, x, z, putt}: where the ball rests at hole tick
+// k, or, with `putt` ({a, p}), where it was struck from at tick k, so the
+// putt rolls again on the way back in. Leaving a hole never takes a stroke
+// back. One tour at a time, under `tour`.
+export function saveTour(store, week, results, cur = null) {
+  store.s.tour = {
+    week,
+    holes: results.map(({ par, strokes, shots }) => ({ par, strokes, shots })),
+  };
+  if (cur) store.s.tour.cur = cur;
+  store.save();
+}
+
+// This week's unfinished tour ({holes, cur}), or null. A tour from an
+// earlier week is thrown away: a new week is a new course.
+export function tourProgress(store, week) {
+  const t = store.s.tour;
+  if (!t) return null;
+  if (t.week !== week || !Array.isArray(t.holes)) {
+    clearTour(store);
+    return null;
+  }
+  const c = t.cur;
+  const cur =
+    c &&
+    [c.strokes, c.k, c.x, c.z].every(Number.isFinite) &&
+    Array.isArray(c.shots)
+      ? c
+      : null;
+  return t.holes.length || cur ? { holes: t.holes, cur } : null;
+}
+
+export function clearTour(store) {
+  if (!store.s.tour) return;
+  delete store.s.tour;
+  store.save();
 }
 
 // Days in a row with Today's course finished, counting back from today (or

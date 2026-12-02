@@ -195,6 +195,7 @@ export function makeScene(renderer) {
 
   let group = null;
   let live = { spinners: [], gates: [], flag: null, sails: [], blimp: null };
+  let blockers = []; // what may fade when it is in the way (occlude)
 
   function build(hole) {
     if (group) {
@@ -204,13 +205,16 @@ export function makeScene(renderer) {
     }
     group = new THREE.Group();
     live = { spinners: [], gates: [], flag: null, sails: [], blimp: null };
+    blockers = [];
 
     hole.tiles.forEach((t, i) =>
       group.add(t.bridge ? bridgeMesh(t) : tileMesh(hole, t, i)),
     );
     if (hole.blimp) blimpParts(hole, hole.blimp);
     for (const st of hole.structures || []) {
-      group.add(structureMesh(hole, st));
+      const sm = structureMesh(hole, st);
+      group.add(sm);
+      blockers.push(sm);
       for (const d of st.doors)
         if (d.exit.kind === "pipe") group.add(pipeMesh(hole, d.exit));
     }
@@ -297,7 +301,11 @@ export function makeScene(renderer) {
       group.add(m);
       live.gates.push({ g, mesh: m, y });
     }
-    for (const d of hole.scenery) group.add(prop(d));
+    for (const d of hole.scenery) {
+      const pr = prop(d);
+      group.add(pr);
+      blockers.push(pr);
+    }
 
     scene.add(group);
     return group;
@@ -877,6 +885,7 @@ export function makeScene(renderer) {
     bl.rotation.y = -Math.atan2(b.drop.z - b.from.z, b.drop.x - b.from.x);
     scene.add(bl);
     group.userData.extra = bl;
+    blockers.push(bl);
     live.blimp = { b, mesh: bl, bar };
   }
 
@@ -1285,6 +1294,83 @@ export function makeScene(renderer) {
     mark.material.opacity = 0.35 + 0.2 * Math.sin(t * 3);
   }
 
+  // ── Things in the way ──────────────────────────────────────────────────────
+  // The big things (buildings, the ship, the windmill, trees and hippos, the
+  // blimp) fade to FADE_TO when they stand between the camera and the ball,
+  // or the camera is inside one, and come back when they don't, easing at
+  // FADE_RATE a second. A fading thing gets its own transparent copies of
+  // its materials (the shared ones stay as they are) until it is whole again.
+  // Only the picture: the course and the physics never see it.
+  const FADE_TO = 0.15;
+  const FADE_RATE = 8;
+  const occRay = new THREE.Raycaster();
+  const occBox = new THREE.Box3();
+  const occTo = new THREE.Vector3();
+  const occDir = new THREE.Vector3();
+
+  // `at` is the ball (null: nothing to keep in sight, so all come back).
+  function occlude(cam, at, dt) {
+    for (const o of blockers) {
+      let inWay = false;
+      if (at) {
+        occBox.setFromObject(o);
+        inWay = occBox.containsPoint(cam.position);
+        for (const lift of [0, 0.35]) {
+          if (inWay) break;
+          occTo.set(at.x, at.y + lift, at.z);
+          occDir.subVectors(occTo, cam.position);
+          const far = occDir.length() - 0.05;
+          if (far <= 0) continue;
+          occRay.set(cam.position, occDir.normalize());
+          occRay.far = far;
+          inWay = occRay.intersectObject(o, true).length > 0;
+        }
+      }
+      fade(o, inWay ? FADE_TO : 1, dt);
+    }
+  }
+
+  function fade(o, want, dt) {
+    const u = o.userData;
+    const was = u.fade ?? 1;
+    if (was === want) return;
+    let f = was + (want - was) * (1 - Math.exp(-dt * FADE_RATE));
+    if (Math.abs(f - want) < 0.01) f = want;
+    u.fade = f;
+    if (!u.faded) {
+      u.faded = true;
+      o.traverse((m) => {
+        if (!m.isMesh) return;
+        m.userData.mat0 = m.material;
+        m.material = Array.isArray(m.material)
+          ? m.material.map(seeThrough)
+          : seeThrough(m.material);
+      });
+    }
+    o.traverse((m) => {
+      if (!m.isMesh) return;
+      for (const mat of [].concat(m.material))
+        mat.opacity = mat.userData.op0 * f;
+    });
+    if (f === 1) {
+      u.faded = false;
+      o.traverse((m) => {
+        if (!m.isMesh || !m.userData.mat0) return;
+        for (const mat of [].concat(m.material)) mat.dispose();
+        m.material = m.userData.mat0;
+        delete m.userData.mat0;
+      });
+    }
+  }
+
+  function seeThrough(mat) {
+    const c = mat.clone();
+    c.userData.op0 = mat.opacity;
+    c.transparent = true;
+    c.depthWrite = false;
+    return c;
+  }
+
   function resize(w, h) {
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -1303,6 +1389,7 @@ export function makeScene(renderer) {
     hideMark,
     animate,
     puff,
+    occlude,
     resize,
   };
 }

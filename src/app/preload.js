@@ -36,6 +36,9 @@ contextBridge.exposeInMainWorld("putthippo", {
     electron: process.versions.electron,
     chrome: process.versions.chrome,
   },
+  // A Mac App Store build: the page leaves out what the store forbids or
+  // does for it (the sponsor link, the update controls).
+  store: process.mas === true,
   // web/scripts/updates.js is the one user. A callback through the bridge,
   // not a re-dispatched DOM event: the bridge copies the payload into the
   // page's world, which a CustomEvent's detail cannot be relied on to cross.
