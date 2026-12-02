@@ -52,9 +52,9 @@ test("course #1 is the course #1 everyone played", () => {
   const r = makeRound(daySeed(1), 9);
   assert.deepEqual(
     r.map((h) => h.par),
-    [3, 3, 4, 5, 5, 3, 4, 3, 4],
+    [3, 3, 4, 5, 4, 3, 5, 5, 5],
   );
-  assert.equal(r[0].name, "Grumpy Shallows");
+  assert.equal(r[0].name, "Sunny Dip");
   assert.equal(hash(JSON.stringify(r, drop)), PINNED_DAY1);
 });
 // Re-pinned before release, as structures, bridges and blimp holes joined
@@ -62,7 +62,7 @@ test("course #1 is the course #1 everyone played", () => {
 // realism pass (features/realism.md, December 2026): real-sized ball, cup
 // and doors, slimmer rails, longer holes. Agreed with the owner that days
 // #1–#4's courses change, and their old links no longer replay.
-const PINNED_DAY1 = 2438309861;
+const PINNED_DAY1 = 2814117567;
 
 test("rng: integer arithmetic, so every engine agrees", () => {
   const r = mulberry32(42);
@@ -76,10 +76,7 @@ test("rng: integer arithmetic, so every engine agrees", () => {
 test("every hole is a lane: tee in the first tile, cup in the last, rails closed", () => {
   for (let day = 1; day <= 40; day++)
     for (const h of makeRound(daySeed(day), 9)) {
-      assert.ok(
-        h.tiles.length >= 3 && h.tiles.length <= (h.blimp ? 11 : 9),
-        "length",
-      );
+      assert.ok(h.tiles.length >= 7 && h.tiles.length <= 13, "length");
       assert.equal(tileAt(h, h.tee.x, h.tee.z), h.tiles[0]);
       assert.equal(tileAt(h, h.cup.x, h.cup.z), h.tiles.at(-1));
       assert.ok(h.par >= 2 && h.par <= 5);
@@ -319,7 +316,7 @@ test("later holes in a round are longer", () => {
     late += r[7].tiles.length + r[8].tiles.length;
   }
   assert.ok(late > early);
-  assert.equal(makeHole(5, 0, 1).tiles.length >= 3, true);
+  assert.equal(makeHole(5, 0, 1).tiles.length >= 7, true);
 });
 
 function same(a, b) {

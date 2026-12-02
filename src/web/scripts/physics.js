@@ -99,12 +99,27 @@ export function strike(hole, ball, shot, k) {
   };
 }
 
-// The capsules at tick k: the rails, every post, and the moving parts where
-// the clock puts them, each with the surface velocity of the point nearest
-// (x, z), for a moving obstacle's kick.
-function* capsules(hole, k) {
-  for (const w of hole.walls) yield { ...w, kind: "wall", e: E_WALL };
-  for (const f of hole.faces || []) yield { ...f, kind: "wall", e: E_WALL };
+// Everything the ball can hit at tick k, in a fixed order: the rails, the
+// blimp's barrier and ledge, a windmill's sail, every post, then the
+// spinners and gates where the clock puts them, each with the surface
+// velocity of the point nearest the ball, for a moving obstacle's kick.
+function hitAll(putt, hole, k) {
+  const fixed = fixedOf(hole);
+  hitFixed(putt, fixed.walls);
+  for (const c of gates(hole, k)) collide(putt, c);
+  hitFixed(putt, fixed.posts);
+  for (const c of blades(hole, k)) collide(putt, c);
+}
+// Only the ones near enough to touch: a box round each, grown by its radius
+// and the ball's. (collide() would find the rest out of reach anyway.)
+function hitFixed(putt, list) {
+  for (const c of list)
+    if (putt.x >= c.x0 && putt.x <= c.x1 && putt.z >= c.z0 && putt.z <= c.z1)
+      collide(putt, c);
+}
+
+// The blimp's barrier and ledge, and a windmill's sail when it is down.
+function* gates(hole, k) {
   const b = hole.blimp;
   if (b) {
     const t = hole.tiles[b.tile];
@@ -151,16 +166,10 @@ function* capsules(hole, k) {
       e: E_WALL,
     };
   }
-  for (const b of hole.bumpers)
-    yield {
-      ax: b.x,
-      az: b.z,
-      bx: b.x,
-      bz: b.z,
-      r: b.r,
-      kind: b.hub ? "wall" : "bumper",
-      e: b.hub ? E_WALL : E_BUMPER,
-    };
+}
+
+// The spinners' blades and the sliding gates.
+function* blades(hole, k) {
   for (const s of hole.spinners) {
     const th = spinnerAngle(s, k, DT);
     const c = Math.cos(th) * s.half,
@@ -196,6 +205,43 @@ function* capsules(hole, k) {
 }
 
 const TILE_HALF = TILE / 2;
+
+// The capsules that never move — rails, structure walls and posts — made
+// once a hole rather than every step. Kept off the hole object's own keys
+// (a WeakMap), so a course's JSON, and its pinned hash, are untouched.
+const FIXED = new WeakMap();
+function fixedOf(hole) {
+  let f = FIXED.get(hole);
+  if (f) return f;
+  const boxed = (c) => {
+    const m = c.r + BALL_R + 1e-6;
+    return {
+      ...c,
+      x0: Math.min(c.ax, c.bx) - m,
+      x1: Math.max(c.ax, c.bx) + m,
+      z0: Math.min(c.az, c.bz) - m,
+      z1: Math.max(c.az, c.bz) + m,
+    };
+  };
+  f = {
+    walls: [...hole.walls, ...(hole.faces || [])].map((w) =>
+      boxed({ ...w, kind: "wall", e: E_WALL }),
+    ),
+    posts: hole.bumpers.map((b) =>
+      boxed({
+        ax: b.x,
+        az: b.z,
+        bx: b.x,
+        bz: b.z,
+        r: b.r,
+        kind: b.hub ? "wall" : "bumper",
+        e: b.hub ? E_WALL : E_BUMPER,
+      }),
+    ),
+  };
+  FIXED.set(hole, f);
+  return f;
+}
 
 const inside = (list, x, z) =>
   list.some((c) => (x - c.x) ** 2 + (z - c.z) ** 2 < c.r * c.r);
@@ -259,7 +305,7 @@ export function step(putt) {
   putt.x += putt.vx * DT;
   putt.z += putt.vz * DT;
 
-  for (const c of capsules(h, k)) collide(putt, c);
+  hitAll(putt, h, k);
   if (enterDoor(putt) || board(putt, k)) {
     putt.ticks++;
     return putt;

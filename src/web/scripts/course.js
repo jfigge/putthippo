@@ -323,7 +323,7 @@ export function makeHole(seed, index = 0, total = 9) {
     2,
     Math.min(
       5,
-      2 + (turns >= 1) + (turns >= 3) + (hazards >= 2) + (tiles.length >= 8),
+      2 + (turns >= 2) + (turns >= 5) + (hazards >= 2) + (tiles.length >= 11),
     ),
   );
 
@@ -352,10 +352,12 @@ export function makeHole(seed, index = 0, total = 9) {
 }
 
 // A non-crossing walk from the tee, which also never runs alongside itself,
-// so every rail belongs to one tile. Longer, and turnier, later in a round.
+// so every rail belongs to one tile. Longer, and turnier, later in a round:
+// 7–9 tiles on the first hole and 9–13 on the last, about 20 to 40 ft of
+// real mini golf.
 function walk(r, d) {
-  const lo = 4 + Math.round(d * 2),
-    hi = 6 + Math.round(d * 3);
+  const lo = 7 + Math.round(d * 2),
+    hi = 9 + Math.round(d * 4);
   for (let attempt = 0; attempt < 200; attempt++) {
     const n = r.int(lo, hi);
     const path = [[0, 0]];
@@ -388,11 +390,7 @@ function walk(r, d) {
     }
     if (ok) return path;
   }
-  return [
-    [0, 0],
-    [0, -1],
-    [0, -2],
-  ];
+  return Array.from({ length: lo }, (_, i) => [0, -i]);
 }
 
 // A blimp hole. Up a straight leg to a corner, where the blimp's ramp sits
@@ -409,8 +407,8 @@ function walk(r, d) {
 //           |
 //          tee
 function blimpLoop(r) {
-  const a = r.int(2, 3),
-    c = a === 2 ? r.int(2, 3) : 2,
+  const a = r.int(3, 4),
+    c = r.int(2, 4 - (a - 3)),
     s = r.chance(0.5) ? 1 : -1;
   const path = [];
   for (let k = 0; k < a; k++) path.push([0, -k]);
@@ -711,13 +709,18 @@ function scenery(r, hole) {
   }
   const pad = TILE * 3;
   const out = [];
-  for (let k = 0; k < 90 && out.length < 34; k++) {
+  // More of it round a longer hole; and none just behind the tee, where the
+  // camera stands for the first putt.
+  const most = 20 + hole.tiles.length * 2;
+  for (let k = 0; k < most * 3 && out.length < most; k++) {
     const x = r.range(minX - pad, maxX + pad),
       z = r.range(minZ - pad, maxZ + pad);
-    const near = hole.tiles.some(
-      (t) =>
-        Math.abs(t.cx - x) < TILE * 1.05 && Math.abs(t.cz - z) < TILE * 1.05,
-    );
+    const near =
+      Math.hypot(x - hole.tee.x, z - hole.tee.z) < TILE * 2.2 ||
+      hole.tiles.some(
+        (t) =>
+          Math.abs(t.cx - x) < TILE * 1.05 && Math.abs(t.cz - z) < TILE * 1.05,
+      );
     if (near) continue;
     const roll = r.next();
     out.push({

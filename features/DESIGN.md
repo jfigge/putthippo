@@ -30,8 +30,10 @@ V for the overhead view.
 
 A hole is a lane of 4×4 tiles walked out on a grid from the tee. The walk
 never crosses itself and never runs beside itself, so every rail belongs to
-one tile. Holes get longer and turnier through a round: 4–6 tiles on the
-first, 6–9 on the last.
+one tile. Holes get longer and turnier through a round: 7–9 tiles on the
+first, 9–13 on the last, about 20 to 40 ft of real mini golf.
+`tools/fairness.mjs` plays the daily courses with a greedy bot to check
+every hole can be finished.
 
 On the lane:
 
@@ -46,8 +48,8 @@ On the lane:
 
 Structures, bridges and the blimp (below) take a tile of their own.
 
-Par is 2, plus one for a turn, one for three turns, one for two or more of
-spinner, gate, water and structure, and one for an eight-tile hole; 2 to 5.
+Par is 2, plus one for two turns, one for five, one for two or more of
+spinner, gate, water and structure, and one for an eleven-tile hole; 2 to 5.
 
 Holes are named from two word lists ("Mud Bath", "Lazy Loop").
 
@@ -109,7 +111,7 @@ Blimp holes are laid out as a loop round a pond:
 - The timetable is in ticks: 2 s at the dock, the flight at 2.6 units/s,
   1¼ s at the far side, the flight back. A ride replays exactly.
 - About one hole in four from the third hole on (three in ten of those
-  eligible). A blimp hole runs 10 or 11 tiles, par 5.
+  eligible). A blimp hole runs 11 to 13 tiles.
 
 ## The ball
 
