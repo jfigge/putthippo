@@ -102,7 +102,8 @@ const LOOK_AHEAD = 1.6;
 // so the ball sits at the bottom and the target fits above it, SIGHT_SPREAD
 // degrees between the two. The target is the cup when the aim is within
 // SIGHT_CONE of it (and the cup is inside the sight's width), else the next
-// waypoint, SIGHT_NEAR to SIGHT_FAR ahead.
+// waypoint, SIGHT_NEAR to SIGHT_FAR ahead. It sits SIGHT_BACK behind the
+// ball, or nearer (to SIGHT_CLOSE) where a higher platform is in between.
 // It eases in and out at FOV_EASE a second.
 //
 // A pull is read on the chase camera's felt as ever, never the sight's, so
@@ -114,6 +115,7 @@ const AIM_FOV = 22;
 const FOV_EASE = 12;
 const AIM_FINE = 0.4;
 const SIGHT_BACK = 2.6;
+const SIGHT_CLOSE = 0.8;
 const SIGHT_NEAR = 4;
 const SIGHT_FAR = 30;
 const SIGHT_CONE = (20 * Math.PI) / 180;
@@ -180,6 +182,7 @@ export function boot({ createRenderer, w = window }) {
     aimLock: false, // the AIM button (a touch screen's Shift), on until tapped off
     aimT: 0, // 0 the chase camera … 1 down the sights
     sightA: 0, // the sight's heading, easing after the aim
+    sightB: SIGHT_BACK, // how far behind the ball the sight is, easing too
     overhead: false,
     timers: [],
   };
@@ -1429,7 +1432,10 @@ export function boot({ createRenderer, w = window }) {
         ? 1
         : 0;
     if (G.aimT === want) return;
-    if (G.aimT === 0) G.sightA = G.aimA;
+    if (G.aimT === 0) {
+      G.sightA = G.aimA;
+      G.sightB = SIGHT_BACK;
+    }
     G.aimT += (want - G.aimT) * (1 - Math.exp(-dt * FOV_EASE));
     if (Math.abs(G.aimT - want) < 0.003) G.aimT = want;
   }
@@ -1475,6 +1481,7 @@ export function boot({ createRenderer, w = window }) {
       view.camera,
       G.mesh && G.mesh.visible && !G.putt?.tunnel ? G.mesh.position : null,
       dt,
+      G.aimT > 0,
     );
     placeBubbles();
   }
@@ -1639,22 +1646,43 @@ export function boot({ createRenderer, w = window }) {
       Math.max(SIGHT_NEAR, Math.hypot(tx - bx, tz - bz)),
     );
     const dy = ty - heightAt(G.hole, tx, tz);
-    const b = SIGHT_BACK;
-    // The height that puts SIGHT_SPREAD between the ball and the target:
-    // the spread grows with the height (up to about sqrt(b(b + L))), so
-    // halve toward it; past that the most there is will do.
-    const below = (h) => Math.atan((h + dy) / (b + L));
-    const spread = (h) => Math.atan(h / b) - below(h);
-    let lo = 0.2,
-      hi = Math.max(lo, Math.sqrt(b * (b + L)));
-    if (spread(lo) >= SIGHT_SPREAD) hi = lo;
-    else if (spread(hi) > SIGHT_SPREAD)
+    // The height, b back, that puts SIGHT_SPREAD between the ball and the
+    // target: the spread grows with the height (up to about sqrt(b(b + L))),
+    // so halve toward it; past that the most there is will do.
+    const heightFor = (b) => {
+      const spread = (h) => Math.atan(h / b) - Math.atan((h + dy) / (b + L));
+      let lo = 0.2,
+        hi = Math.max(lo, Math.sqrt(b * (b + L)));
+      if (spread(lo) >= SIGHT_SPREAD) return lo;
+      if (spread(hi) <= SIGHT_SPREAD) return hi;
       for (let i = 0; i < 24; i++) {
         const m = (lo + hi) / 2;
         if (spread(m) < SIGHT_SPREAD) lo = m;
         else hi = m;
       }
-    const h = hi;
+      return hi;
+    };
+    // Whether the felt behind the ball stands above the line to it.
+    const buried = (b) => {
+      const h = heightFor(b);
+      for (let s = 0.2; s <= b; s += 0.2) {
+        const x = bx - fx * s,
+          z = bz - fz * s;
+        if (
+          tileAt(G.hole, x, z) &&
+          heightAt(G.hole, x, z) > ty + (h * s) / b + 0.02
+        )
+          return true;
+      }
+      return false;
+    };
+    let back = SIGHT_BACK;
+    while (back > SIGHT_CLOSE && buried(back))
+      back = Math.max(SIGHT_CLOSE, back - 0.2);
+    G.sightB += (back - G.sightB) * Math.min(1, dt * 12);
+    const b = G.sightB,
+      h = heightFor(b);
+    const below = (h) => Math.atan((h + dy) / (b + L));
     const down = (Math.atan(h / b) + below(h)) / 2;
     sightPos.set(G.ball.x - fx * b, ty + h, G.ball.z - fz * b);
     sightLook.set(

@@ -196,6 +196,7 @@ export function makeScene(renderer) {
   let group = null;
   let live = { spinners: [], gates: [], flag: null, sails: [], blimp: null };
   let blockers = []; // what may fade when it is in the way (occlude)
+  let lows = []; // and what may only down the sights: rails, bumpers, gates
 
   function build(hole) {
     if (group) {
@@ -206,6 +207,7 @@ export function makeScene(renderer) {
     group = new THREE.Group();
     live = { spinners: [], gates: [], flag: null, sails: [], blimp: null };
     blockers = [];
+    lows = [];
 
     hole.tiles.forEach((t, i) =>
       group.add(t.bridge ? bridgeMesh(t) : tileMesh(hole, t, i)),
@@ -218,7 +220,11 @@ export function makeScene(renderer) {
       for (const d of st.doors)
         if (d.exit.kind === "pipe") group.add(pipeMesh(hole, d.exit));
     }
-    for (const w of hole.walls) group.add(railMesh(hole, w));
+    for (const w of hole.walls) {
+      const rail = railMesh(hole, w);
+      group.add(rail);
+      lows.push(rail);
+    }
 
     // The tee mat.
     const tee = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.04, 1.0), mats.tee);
@@ -273,6 +279,7 @@ export function makeScene(renderer) {
       m.position.set(b.x, y + (b.hub ? 0.23 : 0.16), b.z);
       m.castShadow = true;
       group.add(m);
+      lows.push(m);
     }
     for (const s of hole.spinners) {
       const y = heightAt(hole, s.x, s.z);
@@ -283,6 +290,7 @@ export function makeScene(renderer) {
       blade.position.set(s.x, y + 0.13, s.z);
       blade.castShadow = true;
       group.add(blade);
+      lows.push(blade);
       live.spinners.push({ s, mesh: blade });
     }
     for (const g of hole.gates) {
@@ -299,6 +307,7 @@ export function makeScene(renderer) {
       m.position.set(g.x, y + 0.15, g.z);
       m.castShadow = true;
       group.add(m);
+      lows.push(m);
       live.gates.push({ g, mesh: m, y });
     }
     for (const d of hole.scenery) {
@@ -1300,6 +1309,9 @@ export function makeScene(renderer) {
   // or the camera is inside one, and come back when they don't, easing at
   // FADE_RATE a second. A fading thing gets its own transparent copies of
   // its materials (the shared ones stay as they are) until it is whole again.
+  // The low things (rails, bumpers, spinners, gates) fade too, but only down
+  // the sights: the chase camera looks over them, where the sight is low
+  // enough for one to hide the ball.
   // Only the picture: the course and the physics never see it.
   const FADE_TO = 0.15;
   const FADE_RATE = 8;
@@ -1308,28 +1320,37 @@ export function makeScene(renderer) {
   const occTo = new THREE.Vector3();
   const occDir = new THREE.Vector3();
 
-  // `at` is the ball (null: nothing to keep in sight, so all come back).
-  function occlude(cam, at, dt) {
+  // `at` is the ball (null: nothing to keep in sight, so all come back), and
+  // `sighted` is whether the view is down the sights.
+  function occlude(cam, at, dt, sighted = false) {
     for (const o of blockers) {
-      let inWay = false;
-      if (at) {
-        occBox.setFromObject(o);
-        inWay = occBox.containsPoint(cam.position);
-        for (const lift of [0, 0.35]) {
-          if (inWay) break;
-          occTo.set(at.x, at.y + lift, at.z);
-          occDir.subVectors(occTo, cam.position);
-          const far = occDir.length() - 0.05;
-          if (far <= 0) continue;
-          occRay.set(cam.position, occDir.normalize());
-          occRay.far = far;
-          inWay = occRay.intersectObject(o, true).length > 0;
-        }
-      }
+      occBox.setFromObject(o);
+      const inWay =
+        at &&
+        (occBox.containsPoint(cam.position) ||
+          hides(o, cam, at, 0) ||
+          hides(o, cam, at, 0.35));
+      fade(o, inWay ? FADE_TO : 1, dt);
+    }
+    // All of the ball, top to bottom, shows over them or through them.
+    for (const o of lows) {
+      const inWay =
+        at &&
+        sighted &&
+        (hides(o, cam, at, -BALL_R * 0.8) || hides(o, cam, at, BALL_R));
       fade(o, inWay ? FADE_TO : 1, dt);
     }
   }
-
+  // Whether `o` is between the camera and the point `lift` above the ball.
+  function hides(o, cam, at, lift) {
+    occTo.set(at.x, at.y + lift, at.z);
+    occDir.subVectors(occTo, cam.position);
+    const far = occDir.length() - 0.05;
+    if (far <= 0) return false;
+    occRay.set(cam.position, occDir.normalize());
+    occRay.far = far;
+    return occRay.intersectObject(o, true).length > 0;
+  }
   function fade(o, want, dt) {
     const u = o.userData;
     const was = u.fade ?? 1;

@@ -973,8 +973,10 @@ body:has(#title.hidden) #upd.ready {
     width: 64px;
     height: 64px;
   }
+  /* As wide as its words: PAR and STROKES fit on one line. */
   #card {
-    width: 168px;
+    width: max-content;
+    min-width: 168px;
     padding: 6px 10px 8px;
   }
   .row.big b {

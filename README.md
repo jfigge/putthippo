@@ -203,7 +203,8 @@ secrets are missing is skipped with a notice.
 - `make mas` and `make mas-upload` build the Mac App Store package and upload
   it, after the tag. `make mas-dev` builds the sandboxed app signed for this
   Mac, to test first. [STORE-PUBLISHING.md](STORE-PUBLISHING.md) is the
-  runbook, from the certificates and profiles to submitting.
+  runbook, from the certificates and profiles to submitting, and
+  [store/listing.md](store/listing.md) has the listing's text.
 
 hippoherd generates the page about the game at `/putthippo/about/` from its
 `content/hippos.mjs`.
