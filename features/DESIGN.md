@@ -23,6 +23,10 @@ rooms and a board, and the web build published at hippoherd.com/putthippo/.
 One gesture: press on the ball, pull back like a catapult, let go. The further
 the pull, the harder the putt (a full pull is 3.6 units on the ground). Pull
 back to the ball to cancel. Anywhere off the ball, a drag turns the camera.
+On a phone the screen's edge comes quickly: hold the finger at the edge and
+the view slowly widens, so the pull keeps growing; move off the edge and the
+wider view stays, so you can ease forward for a softer putt. The view comes
+back in once the ball rolls.
 Keyboard: arrows to aim and set power, Space to putt, Q/E to turn the camera,
 V for the overhead view.
 

@@ -69,6 +69,12 @@ import { bindAbout } from "./about.js";
 import { makeLobby } from "./net/lobby.js";
 
 const PULL_LEN = 3.6; // a drag this far back from the ball is a full putt
+// Pulling back to the screen's edge, on a phone: a finger held within
+// EDGE_PX of it widens the view, ZOOM_RATE a second (by e^rate), up to
+// ZOOM_MAX, so the pull can keep growing. Off the edge the view holds.
+const EDGE_PX = 28;
+const ZOOM_RATE = 0.7;
+const ZOOM_MAX = 4;
 // The chase camera, close enough that a real-sized ball still reads.
 const CAM_DIST = 4.4;
 const CAM_H = 2.5;
@@ -120,6 +126,7 @@ export function boot({ createRenderer, w = window }) {
     yawTo: -Math.PI / 2,
     camH: CAM_H,
     camDist: CAM_DIST,
+    zoom: 1, // the view widened by a pull at the screen's edge
     overhead: false,
     timers: [],
   };
@@ -260,6 +267,7 @@ export function boot({ createRenderer, w = window }) {
     view.removeBall(G.mesh);
     G.mesh = view.makeBall(0xffffff);
     G.overhead = store.s.opt.view === "overhead";
+    G.zoom = 1;
     $("bView").classList.toggle("on", G.overhead);
 
     if (G.ghost) view.removeBall(G.ghost.mesh);
@@ -774,11 +782,11 @@ export function boot({ createRenderer, w = window }) {
     };
   }
 
-  function groundPoint(e) {
+  function groundPoint(x, y) {
     const r = canvas.getBoundingClientRect();
     ndc.set(
-      ((e.clientX - r.left) / r.width) * 2 - 1,
-      -((e.clientY - r.top) / r.height) * 2 + 1,
+      ((x - r.left) / r.width) * 2 - 1,
+      -((y - r.top) / r.height) * 2 + 1,
     );
     ray.setFromCamera(ndc, view.camera);
     plane.constant = -ballY(G.ball);
@@ -803,16 +811,36 @@ export function boot({ createRenderer, w = window }) {
       $("power").classList.remove("hidden");
     }
   });
+  // The pull, from where the pointer is over the felt now: on every move,
+  // and every frame, since the ground under a still finger moves as the
+  // view widens.
+  function aimFromPointer() {
+    const p = groundPoint(drag.x, drag.y);
+    if (!p) return;
+    const dx = G.ball.x - p.x,
+      dz = G.ball.z - p.z;
+    const len = Math.hypot(dx, dz);
+    G.power = Math.min(1, len / PULL_LEN);
+    if (len > 0.05) G.aimA = Math.atan2(dz, dx);
+  }
+
+  // At (or past) the screen's edge?
+  function atEdge(x, y) {
+    const r = canvas.getBoundingClientRect();
+    return (
+      x <= r.left + EDGE_PX ||
+      x >= r.right - EDGE_PX ||
+      y <= r.top + EDGE_PX ||
+      y >= r.bottom - EDGE_PX
+    );
+  }
+
   canvas.addEventListener("pointermove", (e) => {
     if (!drag || drag.id !== e.pointerId) return;
     if (drag.aim) {
-      const p = groundPoint(e);
-      if (!p) return;
-      const dx = G.ball.x - p.x,
-        dz = G.ball.z - p.z;
-      const len = Math.hypot(dx, dz);
-      G.power = Math.min(1, len / PULL_LEN);
-      if (len > 0.05) G.aimA = Math.atan2(dz, dx);
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      aimFromPointer();
     } else {
       G.yawTo = G.yaw += (e.clientX - drag.x) * 0.008;
       G.camH = Math.max(0.9, Math.min(9, G.camH + (e.clientY - drag.y) * 0.02));
@@ -1028,6 +1056,15 @@ export function boot({ createRenderer, w = window }) {
 
   function draw(dt) {
     view.animate(G.k, time);
+    if (drag?.aim && G.phase === "aim") {
+      if (atEdge(drag.x, drag.y))
+        G.zoom = Math.min(ZOOM_MAX, G.zoom * Math.exp(ZOOM_RATE * dt));
+      aimFromPointer();
+    } else if (G.phase !== "aim" && G.zoom !== 1) {
+      // Rolling: back in to the usual view.
+      G.zoom += (1 - G.zoom) * Math.min(1, dt * 1.5);
+      if (Math.abs(G.zoom - 1) < 0.002) G.zoom = 1;
+    }
     placeBall(G.mesh, G.ball, G.putt, dt);
     if (G.ghost) {
       placeBall(G.ghost.mesh, G.ghost.ball, G.ghost.putt, dt);
@@ -1060,7 +1097,7 @@ export function boot({ createRenderer, w = window }) {
     if (G.overhead) {
       const ov = overview();
       look.fromArray(ov.look);
-      camPos.fromArray(ov.pos);
+      camPos.fromArray(ov.pos).sub(look).multiplyScalar(G.zoom).add(look);
     } else {
       // Ease toward the aim's direction while aiming; hold it while rolling.
       let d = G.yawTo - G.yaw;
@@ -1069,9 +1106,9 @@ export function boot({ createRenderer, w = window }) {
       const fx = Math.cos(G.yaw),
         fz = Math.sin(G.yaw);
       camPos.set(
-        target.x - fx * G.camDist,
-        ty + G.camH,
-        target.z - fz * G.camDist,
+        target.x - fx * G.camDist * G.zoom,
+        ty + G.camH * G.zoom,
+        target.z - fz * G.camDist * G.zoom,
       );
       look.set(target.x + fx * LOOK_AHEAD, ty, target.z + fz * LOOK_AHEAD);
     }
@@ -1084,7 +1121,9 @@ export function boot({ createRenderer, w = window }) {
     const box = holeBox(G.hole);
     const [sx, sz] = G.overhead ? [box.cx, box.cz] : [target.x, target.z];
     sunOver(sx, sz, G.overhead ? spanOf(box) / 2 + 6 : 26);
-    const far = G.overhead ? overview().dist : 0;
+    const far = G.overhead
+      ? overview().dist * G.zoom
+      : CAM_DIST * (G.zoom - 1) * 1.5;
     view.scene.fog.near = 45 + far;
     view.scene.fog.far = 110 + far;
   }

@@ -57,7 +57,7 @@ export function makeScene(renderer) {
   scene.background = new THREE.Color(0x9fd8ff);
   scene.fog = new THREE.Fog(0x9fd8ff, 45, 110);
 
-  const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 300);
+  const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 600);
 
   scene.add(new THREE.HemisphereLight(0xdff3ff, 0x2d5a2a, 1.1));
   const sun = new THREE.DirectionalLight(0xffffff, 1.6);
