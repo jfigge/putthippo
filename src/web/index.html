@@ -50,7 +50,8 @@
         Drag back from the ball, let go to putt · drag anywhere else to look
         around<br />
         <kbd>←</kbd><kbd>→</kbd> aim · <kbd>↑</kbd><kbd>↓</kbd> power ·
-        <kbd>Space</kbd> putt<br />
+        <kbd>Space</kbd> putt · hold <kbd>Shift</kbd> to zoom in and aim
+        finely<br />
         <kbd>Q</kbd><kbd>E</kbd> turn the camera · <kbd>V</kbd> overhead ·
         <kbd>M</kbd> sound · <kbd>P</kbd> pause
       </div>
@@ -66,6 +67,7 @@
         <button id="bChat" class="mini hidden" aria-label="Quick chat">
           💬
         </button>
+        <button id="bAim" class="mini" aria-label="Zoom in to aim">AIM</button>
         <button id="bView" class="mini" aria-label="Overhead view">VIEW</button>
         <button id="bPause" class="mini" aria-label="Pause">II</button>
       </div>
@@ -190,7 +192,12 @@
           <b><kbd>←</kbd><kbd>→</kbd></b
           ><span>Aim</span> <b><kbd>↑</kbd><kbd>↓</kbd></b
           ><span>Power</span> <b><kbd>Space</kbd></b
-          ><span>Putt</span> <b><kbd>Q</kbd><kbd>E</kbd></b
+          ><span>Putt</span> <b><kbd>Shift</kbd></b
+          ><span
+            >Hold to zoom in while aiming, for a finer aim with the mouse or the
+            arrows</span
+          >
+          <b><kbd>Q</kbd><kbd>E</kbd></b
           ><span>Turn the camera <i>(or drag anywhere off the ball)</i></span>
           <b><kbd>V</kbd></b
           ><span>Overhead view of the whole hole</span> <b>Rules</b
@@ -207,6 +214,8 @@
             ball to cancel.</span
           >
           <b>Look</b><span>Drag anywhere off the ball to turn the camera.</span>
+          <b>AIM</b
+          ><span>Zoom in for a finer aim. Tap again to zoom back out.</span>
           <b>VIEW</b><span>The whole hole from above.</span> <b>Rules</b
           ><span
             >Water, or falling off a bridge, costs a stroke and puts you back

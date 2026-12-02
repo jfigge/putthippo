@@ -63,8 +63,8 @@ Rules that follow:
 - `scene`: the three.js picture of a hole, balls, the aim arrow
 - `overview`: the whole-course view's framing (pure maths, tested)
 - `share`: the card, the challenge link (encode/decode), strokes helpers
-- `scores`: the device store (id, initials, name, days played), the daily
-  board's client
+- `scores`: the device store (id, initials, name, days played, a weekly
+  tour left part way), the daily board's client
 - `audio`: synthesised sounds, no files
 - `chat`: quick chat's set messages; `flags`: build-time features
   (`QUICK_CHAT`, defined by `vite.config.mjs` from the environment)

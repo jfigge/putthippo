@@ -25,6 +25,9 @@ import {
   makeStore,
   recordDaily,
   recordWeekly,
+  saveTour,
+  tourProgress,
+  clearTour,
   streak,
   parseInitials,
   flushPending,
@@ -107,4 +110,47 @@ test("waiting scores go to their own boards", async () => {
   );
   assert.match(last.url, /weekly/);
   assert.deepEqual(store.s.pending, []);
+});
+
+test("a tour left part way picks up that week, and a new week starts it again", () => {
+  const ls = memory();
+  let store = makeStore(ls);
+  assert.equal(tourProgress(store, 3), null, "nothing yet");
+  const shots = [{ a: 1, p: 0.5, k: 0, x: 1, z: 2, f: "c" }];
+  saveTour(store, 3, [
+    { par: 3, strokes: 2, shots },
+    { par: 4, strokes: 5, shots: [] },
+  ]);
+  store = makeStore(ls); // a later visit
+  const left = tourProgress(store, 3);
+  assert.equal(left.holes.length, 2);
+  assert.deepEqual(left.holes[0], { par: 3, strokes: 2, shots });
+  assert.equal(left.cur, null, "between holes");
+  clearTour(store);
+  assert.equal(makeStore(ls).s.tour, undefined, "finished: gone");
+
+  saveTour(store, 3, [{ par: 3, strokes: 3, shots: [] }]);
+  store = makeStore(ls);
+  assert.equal(tourProgress(store, 4), null, "Monday: last week's is dropped");
+  assert.equal(makeStore(ls).s.tour, undefined);
+});
+
+test("a hole left part way keeps its strokes, and a putt still rolling", () => {
+  const ls = memory();
+  let store = makeStore(ls);
+  const cur = {
+    strokes: 3,
+    shots: [{ a: 1, p: 0.5, k: 10, x: 1, z: 2, f: "r" }],
+    k: 400,
+    x: 1,
+    z: 2,
+    putt: { a: 0.25, p: 0.75 },
+  };
+  saveTour(store, 5, [], cur);
+  store = makeStore(ls);
+  const left = tourProgress(store, 5);
+  assert.deepEqual(left.holes, [], "still on hole 1");
+  assert.deepEqual(left.cur, cur);
+  store.s.tour.cur.k = "x";
+  assert.equal(tourProgress(store, 5), null, "a broken hole is dropped");
 });

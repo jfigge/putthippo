@@ -59,6 +59,9 @@ import {
   makeStore,
   recordDaily,
   recordWeekly,
+  saveTour,
+  tourProgress,
+  clearTour,
   streak,
   readBoard,
   flushPending,
@@ -92,6 +95,29 @@ const ZOOM_MAX = 4;
 const CAM_DIST = 4.4;
 const CAM_H = 2.5;
 const LOOK_AHEAD = 1.6;
+// A closer look while aiming, as Duel Hippo's sights: Shift held (or, on a
+// touch screen, the AIM button, tapped on and off as Duel Hippo's is). The
+// view goes from the chase camera to a sight: low behind the ball, looking
+// down the line it is aimed along, narrowed to AIM_FOV degrees, and framed
+// so the ball sits at the bottom and the target fits above it, SIGHT_SPREAD
+// degrees between the two. The target is the cup when the aim is within
+// SIGHT_CONE of it (and the cup is inside the sight's width), else the next
+// waypoint, SIGHT_NEAR to SIGHT_FAR ahead.
+// It eases in and out at FOV_EASE a second.
+//
+// A pull is read on the chase camera's felt as ever, never the sight's, so
+// what the sight shows cannot move the aim; down the sights the pointer
+// moves it AIM_FINE as far (and the arrow keys slow too, keyInput). Only the
+// picture and the pointer's gearing change: nothing here reaches the putt
+// but the angle and power it is struck with.
+const AIM_FOV = 22;
+const FOV_EASE = 12;
+const AIM_FINE = 0.4;
+const SIGHT_BACK = 2.6;
+const SIGHT_NEAR = 4;
+const SIGHT_FAR = 30;
+const SIGHT_CONE = (20 * Math.PI) / 180;
+const SIGHT_SPREAD = (16 * Math.PI) / 180;
 const HOLE_PAUSE_MS = 1900; // between the drop and the next hole, alone
 const BETWEEN_MS = 3600; // the hole's standings, in a room
 const BETWEEN_TICKS = Math.round(BETWEEN_MS / 1000 / DT);
@@ -111,6 +137,7 @@ export function boot({ createRenderer, w = window }) {
   renderer.setPixelRatio(Math.min(w.devicePixelRatio || 1, 2));
   $("view").appendChild(renderer.domElement);
   const view = makeScene(renderer);
+  const FOV = view.camera.fov;
 
   const today = dayFromQuery(w.location, env.DEV) ?? dayNumber();
   const thisWeek = weekOf(today);
@@ -150,6 +177,9 @@ export function boot({ createRenderer, w = window }) {
     camH: CAM_H,
     camDist: CAM_DIST,
     zoom: 1, // the view widened by a pull at the screen's edge
+    aimLock: false, // the AIM button (a touch screen's Shift), on until tapped off
+    aimT: 0, // 0 the chase camera … 1 down the sights
+    sightA: 0, // the sight's heading, easing after the aim
     overhead: false,
     timers: [],
   };
@@ -207,10 +237,22 @@ export function boot({ createRenderer, w = window }) {
       : "Nine new holes, the same for everyone.";
     $("streak").textContent = streak(store, today);
     const wk = store.s.weeks[thisWeek];
+    // A tour left part way through this week; an older one is dropped here.
+    const left = tourProgress(store, thisWeek);
     $("wNum").textContent = `#${thisWeek}`;
-    $("wSub").textContent = wk
-      ? `Your best this week: ${wk.st} (${toPar(wk.st, wk.par)}). Go again?`
-      : "Eighteen harder holes, new each Monday. Your best round counts.";
+    if (left) {
+      const n = left.holes.length,
+        st = sum(left.holes.map((h) => h.strokes)),
+        par = sum(left.holes.map((h) => h.par)),
+        on = left.cur?.strokes;
+      $("wSub").textContent =
+        `Pick up at hole ${n + 1} of ${WEEKLY_HOLES}` +
+        (on ? `, ${on} ${on === 1 ? "stroke" : "strokes"} in` : "") +
+        (n ? `: ${st} (${toPar(st, par)}) so far.` : ".");
+    } else
+      $("wSub").textContent = wk
+        ? `Your best this week: ${wk.st} (${toPar(wk.st, wk.par)}). Go again?`
+        : "Eighteen harder holes, new each Monday. Your best round counts.";
     if (challenge) {
       const st = challenge.holes.reduce((n, h) => n + holeStrokes(h), 0);
       $("bChallenge").classList.remove("hidden");
@@ -237,7 +279,14 @@ export function boot({ createRenderer, w = window }) {
   // ── Starting rounds ────────────────────────────────────────────────────────
   function startRound(
     mode,
-    { day = null, seed = null, week = null, holes = HOLES_DAILY, t = 0 } = {},
+    {
+      day = null,
+      seed = null,
+      week = null,
+      holes = HOLES_DAILY,
+      t = 0,
+      tour = null, // a weekly tour left part way ({holes, cur}; scores.js)
+    } = {},
   ) {
     initAudio();
     clearTimers();
@@ -250,7 +299,8 @@ export function boot({ createRenderer, w = window }) {
       seed: day || week ? null : s,
       holes: makeRound(s, holes, week ? 1 : 0),
     };
-    G.results = [];
+    const done = tour?.holes || [];
+    G.results = done.length < holes ? done.map((r) => ({ ...r })) : [];
     showOnly(null);
     hud(true);
     $("hOf").textContent = `/ ${holes}`;
@@ -264,7 +314,44 @@ export function boot({ createRenderer, w = window }) {
       G.room = { startAt: t };
     }
     $("bChat").classList.toggle("hidden", !(QUICK_CHAT && mode === "room"));
-    startHole(0);
+    startHole(G.results.length);
+    if (tour?.cur && G.results.length === done.length) pickUpHole(tour.cur);
+  }
+
+  // Back to a hole left part way: its strokes, its clock and where the ball
+  // was. A putt that was still rolling is struck again from where it was
+  // struck, at the same tick, so it rolls the same way (physics.js) and
+  // counts once.
+  function pickUpHole(cur) {
+    G.k = cur.k;
+    G.strokes = cur.strokes;
+    G.shots = cur.shots.map((sh) => ({ ...sh }));
+    G.ball = ballAt(cur.x, cur.z);
+    G.mesh.userData.y = undefined;
+    if (cur.putt) {
+      G.cur = { a: cur.putt.a, p: cur.putt.p, k: cur.k };
+      G.putt = strike(G.hole, G.ball, cur.putt, cur.k);
+      G.phase = "roll";
+      G.yaw = G.yawTo = cur.putt.a;
+    } else beginAim(true);
+    hudUpdate();
+  }
+
+  // This week's tour, played alone, keeps where it is as it goes, so it can
+  // be left at any moment and picked up again (scores.js saveTour).
+  const touring = () => G.mode === "weekly" && G.round?.week === thisWeek;
+  function keepTour(cur = null) {
+    if (touring()) saveTour(store, thisWeek, G.results, cur);
+  }
+  function keepHole(putt = null) {
+    keepTour({
+      strokes: G.strokes,
+      shots: G.shots,
+      k: G.k,
+      x: G.ball.x,
+      z: G.ball.z,
+      ...(putt && { putt }),
+    });
   }
 
   function addOther(seat, p) {
@@ -419,6 +506,7 @@ export function boot({ createRenderer, w = window }) {
       G.cur = { a: shot.a, p: shot.p, k: G.k };
       G.putt = strike(G.hole, G.ball, shot, G.k);
       G.strokes++;
+      keepHole({ a: shot.a, p: shot.p });
     }
     hudUpdate();
   }
@@ -463,6 +551,15 @@ export function boot({ createRenderer, w = window }) {
       if (G.mode !== "room") later(finishHole, HOLE_PAUSE_MS);
       G.phase = "done";
     } else beginAim();
+    // Finished, the hole is kept as finished: left now, during the drop,
+    // it still counts as played. Not the last one, which stays as the putt
+    // that finished it, so coming back plays it in and ends the round.
+    if (done && touring() && G.hi + 1 < G.round.holes.length)
+      saveTour(store, thisWeek, [
+        ...G.results.slice(0, G.hi),
+        { par: G.hole.par, strokes: G.strokes, shots: G.shots },
+      ]);
+    else if (!done) keepHole();
     hudUpdate();
     return done;
   }
@@ -501,6 +598,7 @@ export function boot({ createRenderer, w = window }) {
 
   function finishHole() {
     G.results[G.hi] = { par: G.hole.par, strokes: G.strokes, shots: G.shots };
+    keepTour();
     hudUpdate();
     nextHole();
   }
@@ -814,6 +912,7 @@ export function boot({ createRenderer, w = window }) {
       best = false;
     if (isToday && G.mode !== "room") first = recordDaily(store, today, round);
     if (isWeek) best = recordWeekly(store, thisWeek, round);
+    if (G.mode === "weekly") clearTour(store);
     if (G.round.week) {
       $("oThirdL").textContent = "Week's best";
       $("oThird").textContent = store.s.weeks[G.round.week]?.st ?? "–";
@@ -1024,11 +1123,13 @@ export function boot({ createRenderer, w = window }) {
   const ndc = new THREE.Vector2();
   const hit = new THREE.Vector3();
   let drag = null;
+  // The chase camera, which the view is whenever it isn't down the sights.
+  // A pull is always read on it (groundPoint), so the sight's picture never
+  // moves the aim.
+  const chase = new THREE.PerspectiveCamera(FOV, 1, 0.1, 600);
 
-  function ballScreen() {
-    const v = new THREE.Vector3(G.ball.x, ballY(G.ball), G.ball.z).project(
-      view.camera,
-    );
+  function ballScreen(cam = view.camera) {
+    const v = new THREE.Vector3(G.ball.x, ballY(G.ball), G.ball.z).project(cam);
     const r = canvas.getBoundingClientRect();
     return {
       x: r.left + ((v.x + 1) / 2) * r.width,
@@ -1042,7 +1143,7 @@ export function boot({ createRenderer, w = window }) {
       ((x - r.left) / r.width) * 2 - 1,
       -((y - r.top) / r.height) * 2 + 1,
     );
-    ray.setFromCamera(ndc, view.camera);
+    ray.setFromCamera(ndc, chase);
     plane.constant = -ballY(G.ball);
     return ray.ray.intersectPlane(plane, hit) ? hit : null;
   }
@@ -1054,11 +1155,18 @@ export function boot({ createRenderer, w = window }) {
     const b = ballScreen();
     const near =
       Math.hypot(e.clientX - b.x, e.clientY - b.y) < (touch ? 70 : 48);
+    // The pull's own pointer, on the chase camera's screen: the real one
+    // where the view is the chase camera's, and geared down by AIM_FINE
+    // down the sights, from the ball where both show it.
+    const c = ballScreen(chase),
+      f = fine();
     drag = {
       id: e.pointerId,
       aim: near && G.phase === "aim" && !G.paused,
       x: e.clientX,
       y: e.clientY,
+      vx: c.x + (e.clientX - b.x) * f,
+      vy: c.y + (e.clientY - b.y) * f,
     };
     if (drag.aim) {
       G.power = 0;
@@ -1069,7 +1177,7 @@ export function boot({ createRenderer, w = window }) {
   // and every frame, since the ground under a still finger moves as the
   // view widens.
   function aimFromPointer() {
-    const p = groundPoint(drag.x, drag.y);
+    const p = groundPoint(drag.vx, drag.vy);
     if (!p) return;
     const dx = G.ball.x - p.x,
       dz = G.ball.z - p.z;
@@ -1092,6 +1200,9 @@ export function boot({ createRenderer, w = window }) {
   canvas.addEventListener("pointermove", (e) => {
     if (!drag || drag.id !== e.pointerId) return;
     if (drag.aim) {
+      const f = fine();
+      drag.vx += (e.clientX - drag.x) * f;
+      drag.vy += (e.clientY - drag.y) * f;
       drag.x = e.clientX;
       drag.y = e.clientY;
       aimFromPointer();
@@ -1145,9 +1256,11 @@ export function boot({ createRenderer, w = window }) {
   w.addEventListener("keyup", (e) => keys.delete(e.code));
   w.addEventListener("blur", () => keys.clear());
 
+  const shift = () => keys.has("ShiftLeft") || keys.has("ShiftRight");
+
   function keyInput(dt) {
     if (G.phase !== "aim" || G.paused) return;
-    const fine = keys.has("ShiftLeft") || keys.has("ShiftRight") ? 0.2 : 1;
+    const fine = shift() ? 0.2 : 1;
     let touched = false;
     if (keys.has("ArrowLeft")) ((G.aimA -= 1.1 * fine * dt), (touched = true));
     if (keys.has("ArrowRight")) ((G.aimA += 1.1 * fine * dt), (touched = true));
@@ -1194,6 +1307,11 @@ export function boot({ createRenderer, w = window }) {
     const dt = Math.min(clock.getDelta(), 0.1);
     time += dt;
     if (G.phase === "idle") {
+      G.aimT = 0;
+      if (view.camera.fov !== FOV) {
+        view.camera.fov = FOV;
+        view.camera.updateProjectionMatrix();
+      }
       G.idleT = (G.idleT || 0) + dt;
       G.k++;
       view.animate(G.k, time);
@@ -1302,8 +1420,26 @@ export function boot({ createRenderer, w = window }) {
     }
   }
 
+  // Shift (or AIM) while aiming, in the chase view: down the sights, and
+  // back out when it is let go or the ball is struck; AIM, left on, goes
+  // down them again for the next putt.
+  function zoomView(dt) {
+    const want =
+      G.phase === "aim" && !G.paused && !G.overhead && (shift() || G.aimLock)
+        ? 1
+        : 0;
+    if (G.aimT === want) return;
+    if (G.aimT === 0) G.sightA = G.aimA;
+    G.aimT += (want - G.aimT) * (1 - Math.exp(-dt * FOV_EASE));
+    if (Math.abs(G.aimT - want) < 0.003) G.aimT = want;
+  }
+  // How far a pull moves for the pointer's move: 1 on the chase camera,
+  // AIM_FINE down the sights.
+  const fine = () => 1 + (AIM_FINE - 1) * G.aimT;
+
   function draw(dt) {
     view.animate(G.k, time);
+    zoomView(dt);
     if (drag?.aim && G.phase === "aim") {
       if (atEdge(drag.x, drag.y))
         G.zoom = Math.min(ZOOM_MAX, G.zoom * Math.exp(ZOOM_RATE * dt));
@@ -1332,6 +1468,14 @@ export function boot({ createRenderer, w = window }) {
       showPower();
     } else view.hideAim();
     camera(dt);
+    // Nothing between the camera and the ball: a building or tree in the
+    // way fades (scene.js occlude). Not while the ball is out of sight in
+    // a tunnel, where there is nothing to see.
+    view.occlude(
+      view.camera,
+      G.mesh && G.mesh.visible && !G.putt?.tunnel ? G.mesh.position : null,
+      dt,
+    );
     placeBubbles();
   }
 
@@ -1412,7 +1556,7 @@ export function boot({ createRenderer, w = window }) {
   const look = new THREE.Vector3();
   const camPos = new THREE.Vector3();
   function camera(dt) {
-    const c = view.camera;
+    const c = chase;
     const target = G.putt || G.ball;
     if (!target) return;
     const ty = target.ride
@@ -1441,6 +1585,10 @@ export function boot({ createRenderer, w = window }) {
     if (!c.userData.look) c.userData.look = look.clone();
     c.userData.look.lerp(look, k);
     c.lookAt(c.userData.look);
+    c.aspect = view.camera.aspect;
+    c.updateProjectionMatrix();
+    c.updateMatrixWorld(true);
+    sights(dt, ty);
     // Overhead, the light and the haze widen to the whole hole.
     const box = holeBox(G.hole);
     const [sx, sz] = G.overhead ? [box.cx, box.cz] : [target.x, target.z];
@@ -1450,6 +1598,77 @@ export function boot({ createRenderer, w = window }) {
       : CAM_DIST * (G.zoom - 1) * 1.5;
     view.scene.fog.near = 45 + far;
     view.scene.fog.far = 110 + far;
+  }
+
+  // The view: the chase camera, blended toward the sight by G.aimT.
+  const sightPos = new THREE.Vector3();
+  const sightLook = new THREE.Vector3();
+  function sights(dt, ty) {
+    const v = view.camera,
+      t = G.aimT;
+    const fov = FOV + (AIM_FOV - FOV) * t;
+    if (v.fov !== fov) {
+      v.fov = fov;
+      v.updateProjectionMatrix();
+    }
+    if (t === 0) {
+      v.position.copy(chase.position);
+      v.quaternion.copy(chase.quaternion);
+      return;
+    }
+    let d = G.aimA - G.sightA;
+    d = Math.atan2(Math.sin(d), Math.cos(d));
+    G.sightA += d * Math.min(1, dt * 12);
+    const fx = Math.cos(G.sightA),
+      fz = Math.sin(G.sightA);
+    // What the putt is going for: the cup if it is down the line, else
+    // the next waypoint; how far ahead, and how far below the ball.
+    const bx = G.ball.x,
+      bz = G.ball.z,
+      cup = G.hole.cup;
+    const off = Math.atan2(cup.z - bz, cup.x - bx) - G.sightA;
+    // Within the cone, and within the sight's width on this screen.
+    const wide = Math.atan(Math.tan((AIM_FOV * Math.PI) / 360) * v.aspect);
+    const [tx, tz] =
+      Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) <
+      Math.min(SIGHT_CONE, wide * 0.8)
+        ? [cup.x, cup.z]
+        : waypoint();
+    const L = Math.min(
+      SIGHT_FAR,
+      Math.max(SIGHT_NEAR, Math.hypot(tx - bx, tz - bz)),
+    );
+    const dy = ty - heightAt(G.hole, tx, tz);
+    const b = SIGHT_BACK;
+    // The height that puts SIGHT_SPREAD between the ball and the target:
+    // the spread grows with the height (up to about sqrt(b(b + L))), so
+    // halve toward it; past that the most there is will do.
+    const below = (h) => Math.atan((h + dy) / (b + L));
+    const spread = (h) => Math.atan(h / b) - below(h);
+    let lo = 0.2,
+      hi = Math.max(lo, Math.sqrt(b * (b + L)));
+    if (spread(lo) >= SIGHT_SPREAD) hi = lo;
+    else if (spread(hi) > SIGHT_SPREAD)
+      for (let i = 0; i < 24; i++) {
+        const m = (lo + hi) / 2;
+        if (spread(m) < SIGHT_SPREAD) lo = m;
+        else hi = m;
+      }
+    const h = hi;
+    const down = (Math.atan(h / b) + below(h)) / 2;
+    sightPos.set(G.ball.x - fx * b, ty + h, G.ball.z - fz * b);
+    sightLook.set(
+      sightPos.x + fx * Math.cos(down),
+      sightPos.y - Math.sin(down),
+      sightPos.z + fz * Math.cos(down),
+    );
+    v.position.lerpVectors(chase.position, sightPos, t);
+    look.lerpVectors(
+      chase.userData.look,
+      sightLook.sub(sightPos).multiplyScalar(L).add(sightPos),
+      t,
+    );
+    v.lookAt(look);
   }
 
   // Where the sun shines from, and how wide its shadows reach.
@@ -1472,7 +1691,7 @@ export function boot({ createRenderer, w = window }) {
       ovCache = {
         hole: G.hole,
         aspect: c.aspect,
-        v: overheadView(holeBox(G.hole), c.fov, c.aspect, G.hole.tee),
+        v: overheadView(holeBox(G.hole), FOV, c.aspect, G.hole.tee),
       };
     return ovCache.v;
   }
@@ -1488,6 +1707,9 @@ export function boot({ createRenderer, w = window }) {
       cz + Math.sin(a) * r,
     );
     view.camera.lookAt(cx, 0, cz);
+    // A round starts by swooping down from here.
+    chase.position.copy(view.camera.position);
+    (chase.userData.look ||= new THREE.Vector3()).set(cx, 0, cz);
     sunOver(cx, cz, span / 2 + 10);
   }
 
@@ -1515,7 +1737,11 @@ export function boot({ createRenderer, w = window }) {
   const click = (id, fn) => $(id).addEventListener("click", fn);
   click("bDaily", () => startRound("daily", { day: today }));
   click("bWeekly", () =>
-    startRound("weekly", { week: thisWeek, holes: WEEKLY_HOLES }),
+    startRound("weekly", {
+      week: thisWeek,
+      holes: WEEKLY_HOLES,
+      tour: tourProgress(store, thisWeek),
+    }),
   );
   click("bChallenge", () =>
     startRound("challenge", {
@@ -1563,6 +1789,13 @@ export function boot({ createRenderer, w = window }) {
     labels();
   });
   click("bView", toggleView);
+  // On pointerdown, as Duel Hippo's, so a thumb already on the ball can tap
+  // it without waiting for a click.
+  $("bAim").addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    G.aimLock = !G.aimLock;
+    $("bAim").classList.toggle("on", G.aimLock);
+  });
   click("bChat", () => {
     const open = $("chatBar").classList.toggle("hidden");
     $("bChat").classList.toggle("on", !open);
@@ -1703,6 +1936,7 @@ export function boot({ createRenderer, w = window }) {
     startRound,
     putt,
     title,
+    view,
     ballScreen: () => ballScreen(),
     hole: (i) => startHole(i),
     roundOver: () => roundOver(),

@@ -306,6 +306,10 @@ body.touch #help {
 body:not(.touch) #touchbar {
   bottom: calc(36px + var(--sb));
 }
+/* A keyboard has Shift for this. */
+body:not(.touch) #bAim {
+  display: none;
+}
 .mini {
   width: 58px;
   height: 44px;
