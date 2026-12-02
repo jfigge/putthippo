@@ -68,7 +68,11 @@ import { initAudio, sfx, setMuted, isMuted } from "./audio.js";
 import { bindAbout } from "./about.js";
 import { makeLobby } from "./net/lobby.js";
 
-const PULL_LEN = 3.6; // a drag this far back from the ball is a full putt
+// The pull is measured on the felt, in course units, not on the screen: so
+// once the view widens the same finger movement covers more of the course,
+// and gives more power. This far back is a full putt; further, the pull
+// (and the view) can go on, but the power stays at its most.
+const PULL_LEN = 3.6;
 // Pulling back to the screen's edge, on a phone: a finger held within
 // EDGE_PX of it widens the view, ZOOM_RATE a second (by e^rate), up to
 // ZOOM_MAX, so the pull can keep growing. Off the edge the view holds.
@@ -119,7 +123,8 @@ export function boot({ createRenderer, w = window }) {
     phase: "idle", // "aim" | "roll" | "done" | "between" | "over" | "idle"
     paused: false,
     aimA: 0,
-    power: 0,
+    power: 0, // 0…1, what the putt will be struck with
+    pull: 0, // how far back the pull is, in course units: past PULL_LEN too
     ghost: null,
     others: new Map(), // seat → {name, color, mesh, ball, putt, strokes, done, results}
     yaw: -Math.PI / 2,
@@ -819,9 +824,9 @@ export function boot({ createRenderer, w = window }) {
     if (!p) return;
     const dx = G.ball.x - p.x,
       dz = G.ball.z - p.z;
-    const len = Math.hypot(dx, dz);
-    G.power = Math.min(1, len / PULL_LEN);
-    if (len > 0.05) G.aimA = Math.atan2(dz, dx);
+    G.pull = Math.hypot(dx, dz);
+    G.power = Math.min(1, G.pull / PULL_LEN);
+    if (G.pull > 0.05) G.aimA = Math.atan2(dz, dx);
   }
 
   // At (or past) the screen's edge?
@@ -1080,9 +1085,16 @@ export function boot({ createRenderer, w = window }) {
     else view.hideMark();
     if (G.phase === "aim" && (G.power > 0 || !drag)) {
       view.showAim(G.ball.x, ballY(G.ball) - BALL_R, G.ball.z, G.aimA, G.power);
-      $("powerFill").style.width = `${Math.round(G.power * 100)}%`;
+      showPower();
     } else view.hideAim();
     camera(dt);
+  }
+
+  function showPower() {
+    const pct = Math.round(G.power * 100);
+    $("powerFill").style.width = `${pct}%`;
+    $("powerPct").textContent = `${pct}%`;
+    $("power").classList.toggle("max", pct >= 100);
   }
 
   const look = new THREE.Vector3();

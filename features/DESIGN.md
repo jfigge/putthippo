@@ -21,7 +21,10 @@ rooms and a board, and the web build published at hippoherd.com/putthippo/.
 ## Controls
 
 One gesture: press on the ball, pull back like a catapult, let go. The further
-the pull, the harder the putt (a full pull is 3.6 units on the ground). Pull
+the pull, the harder the putt. The pull is measured on the course, not the
+screen: a full putt is 3.6 units back on the felt, so once the view widens
+the same finger movement gives more power. Past a full pull the power bar
+stops at MAX (it glows) while the pull and the view can carry on. Pull
 back to the ball to cancel. Anywhere off the ball, a drag turns the camera.
 On a phone the screen's edge comes quickly: hold the finger at the edge and
 the view slowly widens, so the pull keeps growing; move off the edge and the
