@@ -1,8 +1,8 @@
 {
   "name": "putthippo",
   "productName": "Putt Hippo",
-  "version": "0.1.0",
-  "description": "Putt Hippo \u2014 a daily 3D mini-golf course to play with friends. Part of the Hippo family.",
+  "version": "0.2.0",
+  "description": "Putt Hippo — a daily 3D mini-golf course to play with friends. Part of the Hippo family.",
   "author": "Jason Figge",
   "license": "GPL-3.0-or-later",
   "private": true,
@@ -35,7 +35,7 @@
   "build": {
     "appId": "com.putthippo.app",
     "productName": "Putt Hippo",
-    "copyright": "Copyright \u00a9 2026 Jason Figge",
+    "copyright": "Copyright © 2026 Jason Figge",
     "artifactName": "Putt-Hippo-${version}-${arch}.${ext}",
     "directories": {
       "output": "../dist"
