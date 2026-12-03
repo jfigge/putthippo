@@ -112,8 +112,9 @@ when that's empty.
    - **Identifiers ▸ User ID.** The random player id, used for App
      Functionality. Not linked to identity, not used for tracking.
    - **User Content ▸ Gameplay Content.** The initials and strokes the daily
-     and weekly boards keep, used for App Functionality. Not linked to
-     identity, not used for tracking.
+     and weekly boards keep, and (after 1.0.1) each shared round, with the
+     name on its card, kept for three days. Used for App Functionality. Not
+     linked to identity, not used for tracking.
    - Nothing else: no accounts, ads, analytics or tracking.
 
    Press **Publish** when it's filled in: unpublished answers block review.

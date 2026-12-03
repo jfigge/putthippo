@@ -27,6 +27,8 @@
 //   GET /board/weekly the weekly tour's board: ?week=<n> (default this
 //                     week), ?id= adds that player's place
 //   POST /board/weekly a finished tour: {id, n, week, st}; the best stands
+//   POST /share       a round to share: {c}; answers {id}
+//   GET /share/<id>   that round, {c}, for three days
 //   GET /             a line of text, to show the server is up
 //
 // Each room is a Durable Object named by its code, so every player reaches
@@ -41,6 +43,10 @@
 // The boards are one more Durable Object, a single one named "daily" (it
 // keeps the weekly board's table too), so every player reads and writes
 // the same tables. board.js has their rules.
+//
+// Shared rounds have an object to themselves, so a flood of them can't slow
+// the boards. Its alarm deletes each one when its time is up. shares.js has
+// the rules.
 
 import { DurableObject } from "cloudflare:workers";
 import {
@@ -61,6 +67,8 @@ import {
   parseWeek,
   parseSubmit,
 } from "./board.js";
+import { makeShares, parseShare, KEEP_MS, MAX_CODE } from "./shares.js";
+import { isShareId } from "../web/scripts/share.js";
 import { utcDayNumber, utcWeekNumber } from "../web/scripts/daily.js";
 
 const TEXT = { "content-type": "text/plain; charset=utf-8" };
@@ -79,8 +87,20 @@ const json = (body, status = 200) =>
     headers: { ...CORS, "content-type": "application/json" },
   });
 
-// A submission is about 90 bytes of JSON.
+// A submission is about 90 bytes of JSON; a shared round, its text and {"c":""}.
 const MAX_BODY = 1024;
+const MAX_SHARE_BODY = MAX_CODE + 64;
+
+// A POST's JSON: {body}, or {refused}, the answer to send instead.
+async function readJson(request, max) {
+  const text = await request.text();
+  if (text.length > max) return { refused: json({ error: "too long" }, 413) };
+  try {
+    return { body: JSON.parse(text) };
+  } catch {
+    return { refused: json({ error: "not JSON" }, 400) };
+  }
+}
 
 export default {
   async fetch(request, env) {
@@ -118,6 +138,9 @@ export default {
     if (url.pathname === "/board/weekly")
       return scoreboard(request, url, env, "weekly");
 
+    const shared = url.pathname.match(/^\/share(?:\/([^/]*))?$/);
+    if (shared) return share(request, shared[1], env);
+
     if (url.pathname === "/")
       return new Response("Putt Hippo match server\n", { headers: TEXT });
     return new Response("Not found\n", { status: 404, headers: TEXT });
@@ -126,6 +149,7 @@ export default {
 
 const room = (env, code) => env.ROOMS.get(env.ROOMS.idFromName(code));
 const board = (env) => env.BOARD.get(env.BOARD.idFromName("daily"));
+const shares = (env) => env.SHARES.get(env.SHARES.idFromName("shares"));
 
 // Each board's query key, its default (now) and how it is checked.
 const BOARDS = {
@@ -147,17 +171,29 @@ async function scoreboard(request, url, env, kind) {
     );
   }
   if (request.method !== "POST") return json({ error: "method" }, 405);
-  const text = await request.text();
-  if (text.length > MAX_BODY) return json({ error: "too long" }, 413);
-  let body;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    return json({ error: "not JSON" }, 400);
-  }
+  const { body, refused } = await readJson(request, MAX_BODY);
+  if (refused) return refused;
   const { entry, error } = parseSubmit(body, Date.now(), kind);
   if (error) return json({ error }, 400);
   return json(await board(env).submit(entry, kind));
+}
+
+// POST /share leaves a round; GET /share/<id> reads it back.
+async function share(request, id, env) {
+  if (request.method === "OPTIONS")
+    return new Response(null, { status: 204, headers: CORS });
+  if (id !== undefined) {
+    if (request.method !== "GET") return json({ error: "method" }, 405);
+    const c = isShareId(id) ? await shares(env).read(id) : null;
+    return c === null ? json({ error: "gone" }, 404) : json({ c });
+  }
+  if (request.method !== "POST") return json({ error: "method" }, 405);
+  const { body, refused } = await readJson(request, MAX_SHARE_BODY);
+  if (refused) return refused;
+  const { code, error, status } = parseShare(body);
+  if (error) return json({ error }, status);
+  const made = await shares(env).save(code);
+  return made ? json({ id: made }) : json({ error: "full" }, 503);
 }
 
 // The scoreboard's table, in the object's own SQLite database. Its methods
@@ -179,6 +215,34 @@ export class Board extends DurableObject {
 
   submit(entry, kind = "daily") {
     return this.boards[kind].submit(entry);
+  }
+}
+
+// The shared rounds' table, in an object of its own.
+export class Shares extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.shares = makeShares((sql, ...binds) =>
+      ctx.storage.sql.exec(sql, ...binds).toArray(),
+    );
+  }
+
+  read(id) {
+    return this.shares.read(id);
+  }
+
+  // The alarm is set for the oldest round's end; a newer one waits its turn.
+  async save(code) {
+    const now = Date.now();
+    const id = this.shares.save(code, now);
+    if (id && (await this.ctx.storage.getAlarm()) === null)
+      await this.ctx.storage.setAlarm(now + KEEP_MS);
+    return id;
+  }
+
+  async alarm() {
+    const next = this.shares.sweep();
+    if (next !== null) await this.ctx.storage.setAlarm(next);
   }
 }
 

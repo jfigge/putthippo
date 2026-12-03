@@ -29,7 +29,8 @@ import {
   encodeRound,
   decodeRound,
   challengeFrom,
-  challengeLink,
+  shareLink,
+  shareIdFrom,
   seedCode,
   parseSeedCode,
 } from "../share.js";
@@ -67,20 +68,32 @@ test("one square a hole, against par", () => {
 });
 
 test("the card: title and total, squares, then the link", () => {
-  const text = card(round, "https://example.test/putthippo/");
+  const text = card(round, "https://example.test/putthippo/?s=k7m2x9qd");
   const lines = text.split("\n");
   assert.equal(lines[0], "⛳ Putt Hippo #7 — 10 (−1)");
   assert.equal(
     lines[1],
     [EMOJI.ace, EMOJI.under, EMOJI.par, EMOJI.worse].join(""),
   );
-  assert.match(
-    lines[2],
-    /^https:\/\/example\.test\/putthippo\/#c=[A-Za-z0-9_-]+$/,
+  assert.equal(lines[2], "https://example.test/putthippo/?s=k7m2x9qd");
+  assert.equal(
+    card(round).split("\n")[2],
+    "https://hippoherd.com/putthippo/",
+    "no challenge to give: the game's own address",
   );
 });
 
-test("a link carries the round back exactly", () => {
+test("a link is the page's address and an id, and reads back", () => {
+  const link = shareLink("k7m2x9qd", "https://example.test/p/?debug#x");
+  assert.equal(link, "https://example.test/p/?s=k7m2x9qd");
+  assert.equal(shareIdFrom(new URL(link)), "k7m2x9qd");
+  assert.equal(shareIdFrom({ search: "?day=3&s=k7m2x9qd" }), "k7m2x9qd");
+  for (const search of ["", "?s=", "?s=short", "?s=K7M2X9QD", "?s=k7m2x9qdd"])
+    assert.equal(shareIdFrom({ search }), null, search);
+  assert.equal(shareIdFrom(undefined), null);
+});
+
+test("the text carries the round back exactly", () => {
   const back = decodeRound(encodeRound(round));
   assert.equal(back.day, 7);
   assert.equal(back.name, "Jason");
@@ -114,11 +127,16 @@ test("a mangled link is no challenge, not a crash", () => {
   ])
     assert.equal(decodeRound(bad), null);
   assert.equal(challengeFrom({ hash: "" }), null);
-  const link = challengeLink(round, "https://hippoherd.com/putthippo/");
-  assert.equal(
-    challengeFrom({ hash: link.slice(link.indexOf("#")) }).name,
-    "Jason",
-  );
+  assert.equal(challengeFrom({ hash: "#c" }), null, "cut short by Messages");
+});
+
+test("an older link, the whole round in its fragment, still opens", () => {
+  // As 1.0.1 made it: 1|d7|Jason|1|-1571,500,10,123,-456,c
+  const hash = "#c=MXxkN3xKYXNvbnwxfC0xNTcxLDUwMCwxMCwxMjMsLTQ1Nixj";
+  const back = challengeFrom({ hash });
+  assert.equal(back.day, 7);
+  assert.equal(back.name, "Jason");
+  assert.deepEqual(back.holes, [[shot("c")]]);
 });
 
 test("a weekly tour travels as its week", () => {

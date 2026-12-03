@@ -4,7 +4,8 @@
   into www/), and `make site` publishes it at
   https://hippoherd.com/putthippo/privacy.html, the address the About card
   links to and App Store Connect's Privacy Policy URL names. Keep it true to
-  the code: scores.js, server/board.js, net/link.js and app/updater.js.
+  the code: scores.js, server/board.js, server/shares.js, net/shares.js,
+  net/link.js and app/updater.js.
 -->
 <html lang="en">
   <head>
@@ -70,7 +71,7 @@
   <body>
     <main>
       <h1>Privacy</h1>
-      <p class="lede">Putt Hippo · last updated 1 December 2026</p>
+      <p class="lede">Putt Hippo · last updated 3 December 2026</p>
 
       <p>
         Putt Hippo has no accounts, no advertising, no analytics and no
@@ -137,10 +138,18 @@
 
       <h2>Sharing a card</h2>
       <p>
-        The card you share holds a link with your round in it: the course, the
-        name you typed, and each of your putts. It is in the part of the address
-        after the #, which browsers never send to any server; it goes only where
-        you paste it.
+        When you press Share, the game sends that round to Putt Hippo's server:
+        the course, the name on your card (your initials, if you have not typed
+        one), and each of your putts. Your player id is not sent. The server
+        keeps the round for three days under a random id, then deletes it. The
+        link in your card holds that id, and anyone who has the link can see the
+        round until then. Nothing is sent unless you press Share.
+      </p>
+      <p>
+        Opening a link asks the server for the round. The id is part of the web
+        address, so the two companies named below see it as they see any other
+        request. Links made by earlier versions hold the round itself, after the
+        # in the address, and it is not sent to the server.
       </p>
 
       <h2>Multi-player</h2>
@@ -154,8 +163,9 @@
 
       <h2>Who runs the servers</h2>
       <p>
-        The board and match server runs on Cloudflare, which logs requests to
-        its own infrastructure, including IP addresses, as described in
+        The board, sharing and match server runs on Cloudflare, which logs
+        requests to its own infrastructure, including IP addresses, as described
+        in
         <a
           href="https://www.cloudflare.com/privacypolicy/"
           rel="noopener noreferrer"

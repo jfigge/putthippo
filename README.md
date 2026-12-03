@@ -58,16 +58,19 @@ At the end of a round, **Share** copies (or, on a phone, shares) a card:
 ```
 ⛳ Putt Hippo #12 — 31 (−2)
 🟩⬜⬜🟨🌟⬜🟩⬜⬜
-https://hippoherd.com/putthippo/#c=…
+https://hippoherd.com/putthippo/?s=k7m2x9qd
 ```
 
-The link carries the round in its #fragment: the course, your name and every
-putt. Opening it puts a **Beat Jason: 31** card on the title screen, and that
-round is played against Jason's ball as a ghost. Nothing goes to a server.
+The link is an id. The round itself (the course, your name and every putt) is
+left with the match server when you press **Share**, and kept for three days.
+Opening the link puts a **Beat Jason: 31** card on the title screen, and that
+round is played against Jason's ball as a ghost. If the server can't be
+reached, the card is shared without a challenge. Older links held the whole
+round after a `#c=`; they still open.
 
 Each putt is rolled out in fixed 1/120 s steps from its angle and power
 (rounded to a thousandth) and the hole tick it was struck at, so a replay is
-the same putt. The link also carries where each putt stopped, and the ghost is
+the same putt. The round also carries where each putt stopped, and the ghost is
 put there at the end of each one, so a last-bit difference in `Math.sin`
 between browsers can never leave it somewhere the sender wasn't.
 

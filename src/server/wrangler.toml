@@ -13,6 +13,11 @@ class_name = "Room"
 name = "BOARD"
 class_name = "Board"
 
+# Shared rounds, for three days: one object, one SQLite table (shares.js).
+[[durable_objects.bindings]]
+name = "SHARES"
+class_name = "Shares"
+
 # SQLite-backed, the kind the Workers Free plan offers. The rooms store
 # nothing; the class only needs to exist.
 [[migrations]]
@@ -22,3 +27,7 @@ new_sqlite_classes = ["Room"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["Board"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["Shares"]

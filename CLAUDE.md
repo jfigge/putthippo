@@ -62,7 +62,8 @@ Rules that follow:
 - `physics`: one putt, in fixed steps; everything is a capsule
 - `scene`: the three.js picture of a hole, balls, the aim arrow
 - `overview`: the whole-course view's framing (pure maths, tested)
-- `share`: the card, the challenge link (encode/decode), strokes helpers
+- `share`: the card, the round as text (encode/decode), the challenge link,
+  strokes helpers
 - `scores`: the device store (id, initials, name, days played, a weekly
   tour left part way), the daily board's client
 - `audio`: synthesised sounds, no files
@@ -73,7 +74,8 @@ Rules that follow:
 - `about`, `updates`, `platform`, `rude`, `sha256`: from Duel Hippo, renamed
 - `net/`: `room` (a seat on the server's relay), `lobby` (the Multi-player
   screen and its messages), `config` (where the server is), `clock` (the
-  room's tick), `lockstep` (a room's hole, every ball on every machine)
+  room's tick), `lockstep` (a room's hole, every ball on every machine),
+  `shares` (a shared round to the server and back)
 
 `src/tools/fairness.mjs` plays daily courses (or `--weekly` tours) with a
 greedy bot and lists any hole it can't finish; run it after changing the
@@ -112,8 +114,14 @@ ball together (`physics.js` `worldStep`), so balls can hit each other.
 - `room.js` holds the room rules, tested under Node.
 - `board.js` holds the daily and weekly boards' rules and SQL; the `Board`
   Durable Object (one, named "daily", with a table for each) runs it on its
-  SQLite storage; the tests run it on `node:sqlite`. It is the only thing
-  the server stores.
+  SQLite storage; the tests run it on `node:sqlite`.
+- `shares.js` holds shared rounds' rules: the round's text, checked with the
+  game's `share.js`, for `SHARE_DAYS` under a short id (`?s=`). The `Shares`
+  Durable Object's alarm deletes them. The boards and these are all the server
+  stores. The game makes no more `#c=` links (the round whole in the
+  fragment), but still opens them.
+- The server bundles some of the game's modules; list each in
+  `server.yml`'s paths.
 - Player ids are never returned by the server and never sent to a room.
 
 ## Icons, releases and the website

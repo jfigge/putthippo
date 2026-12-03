@@ -20,17 +20,32 @@
 // share.js — the scorecard you paste to friends, and the challenge link in it.
 //
 // The card is Wordle's idea: one square per hole, so a group chat sees how a
-// round went without seeing the course. The link under it carries the whole
+// round went without seeing the course. The link under it leads to the whole
 // round — which course, the player's name, and every putt (angle, power, the
-// hole tick it was struck at, and where it stopped) — in the address's
-// #fragment, which browsers never send to a server. Whoever opens it plays
-// the same course against the sender's ball as a ghost. No server, no
-// account: the link is the challenge.
+// hole tick it was struck at, and where it stopped) — and whoever opens it
+// plays the same course against the sender's ball as a ghost. No account.
+//
+// The link holds only an id; the round itself waits on the match server for
+// SHARE_DAYS (server/shares.js, net/shares.js). Rounds used to travel whole in
+// the link's #fragment, but that ran to thousands of characters, and Messages
+// stops underlining an address well short of that, so the tap lost the round.
+// Those older links still open.
+//
+// The server imports this module to check what it is sent, so it must not
+// touch the DOM or the network.
 
 import { EMOJI, Q_POS, MAX_STROKES } from "./constants.js";
 
 export const SITE = "https://hippoherd.com/putthippo/";
 const VERSION = "1";
+
+// How long a shared round is kept, and the id it is kept under (Crockford's
+// base 32: no i, l, o or u).
+export const SHARE_DAYS = 3;
+export const ID_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
+export const ID_LEN = 8;
+const ID = new RegExp(`^[${ID_ALPHABET}]{${ID_LEN}}$`);
+export const isShareId = (v) => typeof v === "string" && ID.test(v);
 
 // One hole's square: strokes against par.
 export function square(strokes, par) {
@@ -66,9 +81,9 @@ export function roundTitle(round) {
       : `Putt Hippo · course ${seedCode(round.seed)}`;
 }
 
-// The text to share: title and total, the squares (nine to a row), and the
-// challenge link.
-export function card(round, base = SITE) {
+// The text to share: title and total, the squares (nine to a row), and a
+// link: the challenge's, or just the game's if there is no challenge to give.
+export function card(round, link = SITE) {
   const strokes = round.holes.reduce((s, h) => s + h.strokes, 0);
   const par = round.holes.reduce((s, h) => s + h.par, 0);
   const squares = round.holes.map((h) => square(h.strokes, h.par));
@@ -78,7 +93,7 @@ export function card(round, base = SITE) {
   return [
     `⛳ ${roundTitle(round)} — ${strokes} (${toPar(strokes, par)})`,
     ...rows,
-    challengeLink(round, base),
+    link,
   ].join("\n");
 }
 
@@ -90,7 +105,7 @@ export const parseSeedCode = (s) =>
     ? parseInt(s, 16) >>> 0
     : null;
 
-// ── The challenge link ───────────────────────────────────────────────────────
+// ── The round, as text ───────────────────────────────────────────────────────
 //
 //   1|d42|Jason|a,p,k,x,z,f/…;…        (d42: daily #42; sF00DCAFE: free seed;
 //                                        w3: the weekly tour of week #3)
@@ -169,11 +184,20 @@ export function decodeRound(code) {
   }
 }
 
-export function challengeLink(round, base = SITE) {
-  return `${base.replace(/#.*$/, "")}#c=${encodeRound(round)}`;
+// ── The challenge link ───────────────────────────────────────────────────────
+
+// A query, not a #fragment: a link pasted into a tab that already has the
+// game open must load the page again, and a new fragment alone doesn't.
+export function shareLink(id, base = SITE) {
+  return `${base.replace(/[?#].*$/, "")}?s=${id}`;
 }
 
-// The challenge in an address, if it has one.
+export function shareIdFrom(loc) {
+  const m = /[?&]s=([^&#]*)/.exec((loc && loc.search) || "");
+  return m && isShareId(m[1]) ? m[1] : null;
+}
+
+// The challenge held whole in an older link's #fragment, if there is one.
 export function challengeFrom(loc) {
   const m = /[#&]c=([A-Za-z0-9_-]+)/.exec((loc && loc.hash) || "");
   return m ? decodeRound(m[1]) : null;

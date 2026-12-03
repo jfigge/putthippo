@@ -8,15 +8,18 @@ name: Match server
 #   CLOUDFLARE_ACCOUNT_ID  the account it deploys to
 #
 # The server's address does not change between deploys, so nothing else
-# needs to know one happened. The board's rude-initials list lives with the
-# game (src/web/scripts/rude.js) and is bundled into the server, so a change
-# there deploys it too.
+# needs to know one happened. The server bundles a few of the game's own
+# modules (the rude-initials list, the day count, the shared round's text), so
+# a change to one of those deploys it too.
 on:
   push:
     branches: [main]
     paths:
       - "src/server/**"
       - "src/web/scripts/rude.js"
+      - "src/web/scripts/daily.js"
+      - "src/web/scripts/share.js"
+      - "src/web/scripts/constants.js"
       - ".github/workflows/server.yml"
   workflow_dispatch: {}
 

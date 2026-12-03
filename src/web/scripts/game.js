@@ -24,7 +24,7 @@
 // ("roll", physics.js), and either drops, goes in the water, or stops for the
 // next putt. Every putt is recorded as {a, p, k, x, z, f} — angle, power, the
 // hole tick it was struck at, where it stopped and how — which is all a
-// challenge link (share.js) or a room (net/lobby.js) needs to replay it.
+// challenge (share.js) or a room (net/lobby.js) needs to replay it.
 //
 // Only this module and main.js touch the renderer. The hole clock `k`
 // advances only while the game runs, so a paused solo game freezes the
@@ -48,6 +48,10 @@ import { freshSeed } from "./rng.js";
 import {
   card,
   challengeFrom,
+  encodeRound,
+  shareIdFrom,
+  shareLink,
+  SHARE_DAYS,
   holeStrokes,
   toPar,
   square,
@@ -71,6 +75,7 @@ import {
 import { initAudio, sfx, setMuted, isMuted } from "./audio.js";
 import { bindAbout } from "./about.js";
 import { makeLobby } from "./net/lobby.js";
+import { readShare, saveShare } from "./net/shares.js";
 import { makeLockstep, INPUT_DELAY } from "./net/lockstep.js";
 import { QUICK_CHAT } from "./flags.js";
 import {
@@ -144,7 +149,13 @@ export function boot({ createRenderer, w = window }) {
   const today = dayFromQuery(w.location, env.DEV) ?? dayNumber();
   const thisWeek = weekOf(today);
   const WEEKLY_HOLES = 18;
+
+  // The challenge the page was opened with: whole in an older link, or an id
+  // to fetch. `chState` is null (no challenge), "fetching", "ready", "gone" or
+  // "error"; `challenge` is set only when it is "ready".
   let challenge = challengeFrom(w.location);
+  const shareId = challenge ? null : shareIdFrom(w.location);
+  let chState = challenge ? "ready" : null;
 
   // ── State ──────────────────────────────────────────────────────────────────
   const G = {
@@ -256,17 +267,44 @@ export function boot({ createRenderer, w = window }) {
       $("wSub").textContent = wk
         ? `Your best this week: ${wk.st} (${toPar(wk.st, wk.par)}). Go again?`
         : "Eighteen harder holes, new each Monday. Your best round counts.";
-    if (challenge) {
+    drawChallenge();
+    showIdleHole();
+  }
+
+  // The title's challenge card. Safe at any time: it touches nothing else.
+  function drawChallenge() {
+    const b = $("bChallenge");
+    b.classList.toggle("hidden", !chState);
+    b.classList.toggle("off", chState === "fetching" || chState === "gone");
+    b.setAttribute("aria-disabled", b.classList.contains("off"));
+    if (chState === "ready") {
       const st = challenge.holes.reduce((n, h) => n + holeStrokes(h), 0);
-      $("bChallenge").classList.remove("hidden");
       $("chTitle").textContent = `Beat ${challenge.name}: ${st}`;
       $("chSub").textContent = challenge.day
         ? `on course #${challenge.day}, against their ball.`
         : challenge.week
           ? `on weekly tour #${challenge.week}, against their ball.`
           : `on course ${seedCode(challenge.seed)}, against their ball.`;
-    } else $("bChallenge").classList.add("hidden");
-    showIdleHole();
+    } else if (chState === "fetching") {
+      $("chTitle").textContent = "Challenge";
+      $("chSub").textContent = "Fetching your friend's round…";
+    } else if (chState === "gone") {
+      $("chTitle").textContent = "That challenge has expired";
+      $("chSub").textContent =
+        `Challenges last ${SHARE_DAYS} days. Ask for a new link.`;
+    } else if (chState === "error") {
+      $("chTitle").textContent = "Challenge";
+      $("chSub").textContent = "It can't be reached right now. Try again?";
+    }
+  }
+
+  async function fetchChallenge() {
+    chState = "fetching";
+    drawChallenge();
+    const r = await readShare(shareId);
+    chState = r.state;
+    if (r.round) challenge = r.round;
+    drawChallenge();
   }
 
   // Behind the title, a hole of today's course to look at.
@@ -1034,41 +1072,131 @@ export function boot({ createRenderer, w = window }) {
     }
   }
 
+  // ── Sharing ────────────────────────────────────────────────────────────────
+  // The last link made: {code, link, ok, until}. `ok` is whether it carries
+  // the challenge. A second press in the hour needs no server; a new round, or
+  // a changed name, is a new code and so a new link.
+  let shared = null;
+  let sharing = false;
+
+  const siteBase = () =>
+    w.location.protocol.startsWith("http") &&
+    !/localhost|127\.0\.0\.1/.test(w.location.host)
+      ? w.location.origin + w.location.pathname
+      : SITE;
+
+  const linkMade = (code) =>
+    shared && shared.code === code && Date.now() < shared.until ? shared : null;
+
+  // Leave the round with the server. If it can't be reached the card still
+  // goes, with the game's own address.
+  async function makeLink(code) {
+    const id = await saveShare(code);
+    const made = id
+      ? { code, link: shareLink(id, siteBase()), ok: true }
+      : { code, link: siteBase(), ok: false };
+    if (id) shared = { ...made, until: Date.now() + 60 * 60 * 1000 };
+    return made;
+  }
+
   async function share() {
-    if (!G.lastRound) return;
+    const round = G.lastRound;
+    if (!round || sharing) return;
     const typed = $("oName").value.trim().slice(0, 12);
     if (typed) {
       store.s.name = typed;
       store.save();
-      G.lastRound.name = typed;
+      round.name = typed;
     }
-    const base =
-      w.location.protocol.startsWith("http") &&
-      !/localhost|127\.0\.0\.1/.test(w.location.host)
-        ? w.location.origin + w.location.pathname
-        : SITE;
-    const text = card(G.lastRound, base);
+    const code = encodeRound(round);
+    const had = linkMade(code);
+    // Not one await before the share sheet or the clipboard when the link is
+    // already made: the browser allows them only close to the tap.
+    const making = had ? null : makeLink(code);
+    const note = (text) => {
+      if (G.lastRound === round) $("oShareNote").textContent = text;
+    };
+    sharing = true;
+    $("oShare").disabled = true;
+    if (making) note("Making your link…");
     try {
       if (touch && w.navigator.share) {
-        await w.navigator.share({ text });
-        return;
+        const made = had || (await making);
+        // They left the screen while it was being made.
+        if (G.lastRound !== round || $("over").classList.contains("hidden"))
+          return;
+        try {
+          await w.navigator.share({ text: card(round, made.link) });
+          note(made.ok ? "Sent." : "Sent, but without the challenge link.");
+          return;
+        } catch (e) {
+          if (e?.name === "AbortError") {
+            note("Send your card; the link plays your ball.");
+            return;
+          }
+          if (e?.name === "NotAllowedError" && !had) {
+            // Too long since the tap: the next one has the link to hand.
+            if (!made.ok) shared = { ...made, until: Date.now() + 15000 };
+            note("Ready. Tap Share again.");
+            return;
+          }
+        }
       }
+      const text = had
+        ? card(round, had.link)
+        : making.then((m) => card(round, m.link));
+      const copied = await copyText(text);
+      const made = had || (await making);
+      if (copied)
+        note(
+          made.ok
+            ? "Copied. Paste it to your friends."
+            : "Copied, but without the challenge link: the server can't be reached.",
+        );
+      else if (!had && made.ok) note("Ready. Press Share again to copy it.");
+      else note("Couldn't copy it here.");
+    } finally {
+      sharing = false;
+      $("oShare").disabled = false;
+    }
+  }
+
+  // Copy text, or a promise of it: Safari takes the promise while the tap is
+  // fresh and waits. True if it was copied.
+  async function copyText(text) {
+    if (typeof text !== "string") {
+      try {
+        await w.navigator.clipboard.write([
+          new w.ClipboardItem({
+            "text/plain": text.then(
+              (t) => new w.Blob([t], { type: "text/plain" }),
+            ),
+          }),
+        ]);
+        return true;
+      } catch {
+        // No ClipboardItem, or not one that takes a promise.
+      }
+      text = await text;
+    }
+    try {
       await w.navigator.clipboard.writeText(text);
-      $("oShareNote").textContent = "Copied. Paste it to your friends.";
+      return true;
     } catch {
       // No clipboard (an insecure page, or refused): a selectable copy.
-      const ta = doc.createElement("textarea");
-      ta.value = text;
-      doc.body.append(ta);
-      ta.select();
-      try {
-        doc.execCommand("copy");
-        $("oShareNote").textContent = "Copied. Paste it to your friends.";
-      } catch {
-        $("oShareNote").textContent = "Couldn't copy it here.";
-      }
-      ta.remove();
     }
+    const ta = doc.createElement("textarea");
+    ta.value = text;
+    doc.body.append(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = doc.execCommand("copy");
+    } catch {
+      // Not here, then.
+    }
+    ta.remove();
+    return ok;
   }
 
   // ── HUD ────────────────────────────────────────────────────────────────────
@@ -1771,14 +1899,16 @@ export function boot({ createRenderer, w = window }) {
       tour: tourProgress(store, thisWeek),
     }),
   );
-  click("bChallenge", () =>
+  click("bChallenge", () => {
+    if (chState === "error") fetchChallenge();
+    if (chState !== "ready") return;
     startRound("challenge", {
       day: challenge.day,
       seed: challenge.seed,
       week: challenge.week,
       holes: challenge.holes.length,
-    }),
-  );
+    });
+  });
   click("bFree", () => showOnly("free"));
   click("fBack", title);
   for (const b of $("fHoles").children)
@@ -1957,6 +2087,7 @@ export function boot({ createRenderer, w = window }) {
   flushPending(store).catch(() => {});
   labels();
   title();
+  if (shareId) fetchChallenge();
   frame();
 
   const api = {

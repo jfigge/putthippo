@@ -520,6 +520,10 @@ h3.sub {
   width: 100%;
   margin-top: 16px;
 }
+.mode.off {
+  opacity: 0.6;
+  cursor: default;
+}
 .mode.wide {
   grid-column: 1 / -1;
 }
@@ -669,6 +673,10 @@ body.touch .tk {
   color: var(--a1);
   padding: 0 22px;
   font-size: 14px;
+}
+.ghost:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 .ghost.gear {
   font-size: 18px;
