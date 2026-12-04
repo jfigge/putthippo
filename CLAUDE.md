@@ -139,6 +139,9 @@ As Duel Hippo's:
 - `src/icons/putthippo.svg` is the drawing of record; `make icons` rasterises
   every icon from it. hippoherd's `scripts/make-marks.mjs` copies the motif,
   and `#769108` also appears in hippoherd's `content/hippos.mjs`.
+- `CHANGELOG.md` is one line per change: add it under `## Unreleased` in the
+  commit's own PR. `make release` stamps it (`scripts/changelog.sh`, copied
+  from hippoherd), and hippoherd.com's Putt Hippo page shows it.
 - `make release VERSION=x.y.z` cuts a release; the tag runs `release.yml`
   (installers, GitHub Release, the web build into hippoherd, the iPhone app
   to TestFlight).
