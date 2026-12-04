@@ -315,8 +315,41 @@ function fixedOf(hole) {
       }),
     ),
   };
+  joinUp(f.walls);
   FIXED.set(hole, f);
   return f;
+}
+
+// Where one wall runs straight on into another (a rail from tile to tile,
+// a face along a building's front), the end they share is no end: a ball
+// meeting the wall there meets it flat, not the rounded end of either,
+// which would turn it off at an angle. Marked on each such end (aJoin,
+// bJoin) for collide().
+function joinUp(walls) {
+  const near = (x0, z0, x1, z1) => Math.abs(x0 - x1) + Math.abs(z0 - z1) < 1e-6;
+  for (const w of walls)
+    for (const v of walls) {
+      if (v === w || v.r !== w.r) continue;
+      const ex = w.bx - w.ax,
+        ez = w.bz - w.az,
+        fx = v.bx - v.ax,
+        fz = v.bz - v.az;
+      const len = Math.hypot(ex, ez) * Math.hypot(fx, fz);
+      if (!len || Math.abs(ex * fz - ez * fx) > 1e-9 * len) continue;
+      // Joined end to end, v running on beyond w's end, not back over it.
+      for (const [x, z, ox, oz] of [
+        [v.ax, v.az, v.bx, v.bz],
+        [v.bx, v.bz, v.ax, v.az],
+      ]) {
+        // From the shared end, v's far end lies on the side away from w.
+        const away = (px, pz, qx, qz) =>
+          (ox - x) * (px - qx) + (oz - z) * (pz - qz) > 0;
+        if (near(w.ax, w.az, x, z) && away(w.ax, w.az, w.bx, w.bz))
+          w.aJoin = true;
+        if (near(w.bx, w.bz, x, z) && away(w.bx, w.bz, w.ax, w.az))
+          w.bJoin = true;
+      }
+    }
 }
 
 const inside = (list, x, z) =>
@@ -766,7 +799,7 @@ function collide(putt, c) {
     ez = c.bz - c.az;
   const len2 = ex * ex + ez * ez;
   let t = len2 > 0 ? ((putt.x - c.ax) * ex + (putt.z - c.az) * ez) / len2 : 0;
-  t = Math.max(0, Math.min(1, t));
+  t = Math.max(c.aJoin ? -1 : 0, Math.min(c.bJoin ? 2 : 1, t));
   const px = c.ax + ex * t,
     pz = c.az + ez * t;
   let nx = putt.x - px,

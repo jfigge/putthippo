@@ -797,3 +797,23 @@ test("the sails shut the middle door most of the time, not always", () => {
   // Down for 2 × SAILS.down of each quarter turn: about 70%.
   assert.ok(blocked / n > 0.55 && blocked / n < 0.85, `blocked ${blocked / n}`);
 });
+
+test("a rail meets the ball flat where one tile's runs into the next", () => {
+  const h = lane(4);
+  // At the east rail, right on the seam between the first two tiles and
+  // just either side of it, at 45°: it comes off as off any flat rail,
+  // its pace along the rail kept and across it turned back.
+  for (const off of [-0.06, 0, 0.06]) {
+    const tz = -TILE / 2 + off;
+    const pt = strike(h, ballAt(0.6, tz + 1.2), quantise(-Math.PI / 4, 0.5), 0);
+    let before = null;
+    while (!pt.done && !before) {
+      const v = [pt.vx, pt.vz];
+      step(pt);
+      if (pt.hits.includes("wall")) before = v;
+    }
+    assert.ok(before, "it reached the rail");
+    assert.ok(Math.abs(pt.vz - before[1]) < 0.05, `along, at ${off}`);
+    assert.ok(Math.abs(pt.vx + 0.72 * before[0]) < 0.05, `across, at ${off}`);
+  }
+});
