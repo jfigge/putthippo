@@ -55,9 +55,17 @@ On the lane:
 | Spinner | straight tiles | a blade across the lane, turning 1.0–1.8 rad/s; time it |
 | Gate | straight tiles | a block sliding across the lane; there is always a gap |
 | Sand | any middle tile | five times the rolling resistance |
-| Water | any middle tile, to one side | a stroke, and back where you putted from |
+| Water | any middle tile, to one side | a stroke, and back where you putted from; from the second generator, skimmed by a firm putt |
+| Jump | a straight tile before a corner or the cup's tile | a kicker over a chasm (second generator; below) |
 
-Structures, bridges and the blimp (below) take a tile of their own.
+Structures, bridges, jumps and the blimp (below) take a tile of their own.
+
+From the second generator (below, "Generators") water varies in size: a
+pool's radius is 0.45 to 0.6–0.9 (larger later in a round), always against a
+rail, so the way past is always wider than the water (the first generator's
+were all 0.85, and later in a round could sit well into the lane). A ball
+faster than 6 units/s skims across, slowed as by three felts, and sinks if
+it slows below that over the water; a ball in the air passes over it.
 
 Par is 2, plus one for two turns, one for five, one for two or more of
 spinner, gate, water and structure, and one for an eleven-tile hole; 2 to 5.
@@ -76,16 +84,73 @@ most one a hole.
 | House | 2 | each door to an exit in the back wall, or to a drain pipe |
 | Red barn | 3 | the same |
 | Pirate ship | 1 hatch, up a gangplank | out of one of five cannons: three onwards, two back at you |
+| Lighthouse | 1, in its base | up to the lamp, and out the way it points (second generator) |
 
 - A door leads either **onwards** (out of the back wall, at a different slot
   from the one it went in by) or **backwards**: out of a drain pipe set in
   the rail of the nearest clear earlier tile. At least one door always leads
-  on. Nothing says which is which.
+  on. Nothing says which is which, except on the red barn: the doors that
+  lead on have the faintest warm glow round their edge, and over every door
+  is a skylight on the roof's front slope, lit over the ones that lead on and
+  dark over the ones that send you back, plain from overhead.
 - The ball keeps 80% of its pace through a door, and always enough to clear
   the exit.
 - The ship's gangplank is a short steep ramp: a soft putt rolls back down.
   Which cannon fires is a hash of the hole's seed and the tick the ball went
   in, so it looks random but replays exactly. Cannons fire at 8.5 units/s.
+- From the second generator the ship flies a flag from a staff on its stern,
+  run up (100 ticks), flown (300–480, per ship), run down (100) and changed
+  at the foot (50), over and over. The black flag (three hoists in five) and
+  the hatch fires you onwards; the red, back at you. Which is flown is a
+  hash of the hole's seed and the count of hoists; what counts is the flag
+  on the staff as the ball goes in.
+
+## The lighthouse
+
+From the second generator, one structure in six. A square stone base
+(1.44 across, 0.8 high) stands 0.5 back from the tile's middle, on a
+harbour wall (1.15 high) that runs from its back corners to the rails: on
+the felt, nothing gets by. Its one door faces the tee.
+
+- In at the door, the ball climbs for 150 ticks (1¼ s) and is let go from
+  the gallery, 3.0 above the felt and 0.7 out from the middle, the way the
+  lamp pointed as it went in the door (not where it has turned to since),
+  level, at the speed that lands it 3.4 from the middle: about as far as
+  the lighthouse (3.8 to its cap) is tall.
+- The lamp turns at 0.5–0.8 rad/s, either way. Its beam is drawn reaching
+  down to where it points, so what it shows as the ball reaches the door
+  is where the ball will land: the putt can be timed.
+- Pointed on, the ball clears the wall and lands on the next tile; pointed
+  back, it lands back down the lane, for nothing; pointed off the course,
+  it flies a rail and is out of bounds.
+
+## Jumps
+
+From the second generator, about one hole in six. On a straight tile whose
+next tile is a corner (or the cup's tile): a flat run-up, a wooden kicker
+(0.8–1.1 long, rising 0.22–0.4) to a lip with a hazard edge, and a chasm
+from the lip to the tile's far edge, 1.3 to 1.9–2.4 across (wider later in a
+round). The rails beside it stop at the lip.
+
+- Too soft and the kicker sends the ball back down. Off the lip it flies,
+  climbing as the kicker had it climbing; too short and it drops into the
+  chasm, a stroke, and back where you putted from.
+- Too hard and it flies the corner's far rail: out of bounds, the same.
+  Straight on from the run-up, about 40–65% power gets over and stays.
+
+## In the air
+
+Off a jump's lip or out of the lighthouse's lamp the ball flies, falling
+with g = 18, the pull a ramp has.
+
+- It clears whatever stands lower than it is high (rails 0.28 above their
+  felt, posts, blades, gates, the lighthouse's base and wall); taller walls
+  stop it.
+- Over a rail is out of bounds wherever it comes down, even on the lane
+  further on: a stroke, and back where you putted from. (The lighthouse's
+  wall is no rail: over it is the way on.)
+- Landing, it keeps 65% of its pace; falling faster than 3 units/s it hops
+  again with a quarter of its fall. Below a chasm's lip by 0.6, it's gone.
 
 ## Bridges
 
@@ -142,6 +207,18 @@ The feel numbers, all in `src/web/scripts/constants.js`:
   by where it is struck from, its angle and power (both rounded to a
   thousandth) and the hole tick it is struck at.
 - Eight strokes and the hole picks you up.
+- In the air and over water: see "In the air" and the water above.
+
+## Generators
+
+A day's course never changes: players share links and boards for days
+already played. So a new kind of thing on the lane comes with a new
+generator, and the generator is chosen by the day: the second (jumps, the
+lighthouse, the ship's flag, water that varies and can be skimmed) lays out
+the daily courses from #17 and the weekly tours from week #3, both starting
+Monday 14 December 2026. Earlier days and weeks keep the first, exactly.
+Free play takes the newest; a shared free round says which it was played
+on. Rooms need everyone on the same version.
 
 ## Sharing
 
@@ -150,16 +227,25 @@ The card:
 ```
 ⛳ Putt Hippo #12 — 31 (−2)
 🟩⬜⬜🟨🌟⬜🟩⬜⬜
-https://hippoherd.com/putthippo/#c=…
+https://hippoherd.com/putthippo/?s=k3v9q2xm
 ```
 
 🌟 a hole in one, 🟩 under par, ⬜ par, 🟨 bogey, 🟥 worse.
 
-The link's fragment carries the course (day or seed), the sender's name and
-every putt: angle, power, tick, where it stopped and how it ended. It never
-reaches a server. The ghost replays each putt at its tick and is then put
-where the sender's ball stopped, so a last-bit difference in Math.sin
-between two engines can never leave the ghost somewhere the sender wasn't.
+The link carries only a short id (eight characters of Crockford's base 32).
+The round itself waits on the match server under that id for three days,
+then is deleted: the course (day, week, or seed and the generator it was
+played on), the sender's name, and every putt with its angle, power, tick,
+where it stopped and how it ended (a chasm or out of bounds ends as the
+water does). If the server can't be reached, the card goes without a
+challenge link. Links from before 1.0.2 carried the whole round
+in their fragment (`#c=…`), and still open; they ran to thousands of
+characters, and Messages stopped underlining them well short of that.
+
+Whoever opens the link plays the same course against the sender's ball, as
+a ghost. The ghost replays each putt at its tick and is then put where the
+sender's ball stopped, so a last-bit difference in Math.sin between two
+engines can never leave the ghost somewhere the sender wasn't.
 
 ## Multi-player
 
@@ -222,7 +308,9 @@ in the cup and a ball, on the snout.
 The 3D: low-poly, flat-shaded trees, rocks and grazing hippos around the
 lane; felt tiles in alternating greens; slim white rails (1.5 in) with red
 tops. The line art is thin: rails, posts, blades, gates, door frames and
-trim are all sized against the real ball, not a toy one.
+trim are all sized against the real ball, not a toy one. Sand and water are
+painted, not flat: sand with grains and rake lines, water with ripples that
+drift and a stone rim round every pool.
 
 ## Later
 

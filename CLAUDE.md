@@ -49,6 +49,15 @@ Rules that follow:
   of the tick.
 - **Where it stopped is the truth.** Every putt that travels (link, room)
   carries its rest position; replays snap to it.
+- **New things come with a new generator.** `course.js` `GEN` is the
+  newest; `daily.js` (`dayGen`, `weekGen`, `GEN2_DAY`, `GEN2_WEEK`) says
+  which days and weeks get it, free play takes the newest and a shared
+  free round carries its own (`share.js`, `sF00DCAFEg2`). Every draw and
+  every key a newer generator adds sits behind `gen >= n`, so older
+  courses lay out (and hash) exactly as before; physics follows the data
+  (a pool's `skim`, a ship exit's `flag`, a tile's `jump`), so their putts
+  roll as before too. The second generator brought the jump, the
+  lighthouse, the ship's flag and skimmable water of varied size.
 
 ## Layout and modules
 `src/web/scripts/`:
@@ -57,8 +66,9 @@ Rules that follow:
 - `rng`: seeded randomness (`mulberry32`, `hash`, `freshSeed`)
 - `daily`: day and week numbers (local calendar; #1 is 28 November 2026,
   week #1 starts Monday 30 November)
-- `course`: lays out a hole from a seed (lane, ramps, bridges, obstacles,
-  structures, the blimp); `tileAt`, `heightAt`, `slopeAt`, `blimpAt`
+- `course`: lays out a hole from a seed (lane, ramps, jumps, bridges, obstacles,
+  structures, the blimp); `tileAt`, `heightAt`, `slopeAt`, `gapAt`,
+  `blimpAt`, `flagAt`, `lampAngle`
 - `physics`: one putt, in fixed steps; everything is a capsule
 - `scene`: the three.js picture of a hole, balls, the aim arrow
 - `overview`: the whole-course view's framing (pure maths, tested)
