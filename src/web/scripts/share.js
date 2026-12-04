@@ -39,6 +39,20 @@ import { EMOJI, Q_POS, MAX_STROKES } from "./constants.js";
 export const SITE = "https://hippoherd.com/putthippo/";
 const VERSION = "1";
 
+// An invitation to a multi-player room: the code, and a link to the game
+// that opens straight onto joining it (?room=ABCD, read by roomFromQuery).
+// The link is always the website's: a desktop or iPhone app's own page
+// address is no use to a friend.
+export const inviteLink = (code) => `${SITE}?room=${code}`;
+export const inviteText = (code) =>
+  `Come and putt with me in Putt Hippo! Room ${code}\n${inviteLink(code)}`;
+// A room code from the page's address, or null. (Codes are four letters:
+// the server's room.js ALPHABET.)
+export function roomFromQuery(loc) {
+  const m = /[?&]room=([A-Za-z]{4})(?:&|$)/.exec(loc?.search || "");
+  return m ? m[1].toUpperCase() : null;
+}
+
 // How long a shared round is kept, and the id it is kept under (Crockford's
 // base 32: no i, l, o or u).
 export const SHARE_DAYS = 3;

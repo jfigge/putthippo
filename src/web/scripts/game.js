@@ -68,6 +68,7 @@ import {
   seedCode,
   parseSeedCode,
   findSeedCode,
+  roomFromQuery,
   SITE,
 } from "./share.js";
 import {
@@ -2186,6 +2187,13 @@ export function boot({ createRenderer, w = window }) {
   labels();
   title();
   if (shareId) fetchChallenge();
+  // An invitation to a room (lobby.js): to the Multi-player screen, ready to
+  // join it. A challenge link wins if a page has both.
+  const invitedTo = roomFromQuery(w.location);
+  if (invitedTo && !challenge && !shareId) {
+    showOnly(null);
+    lobby.invited(invitedTo);
+  }
   frame();
 
   const api = {

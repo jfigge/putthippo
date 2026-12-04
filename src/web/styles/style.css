@@ -588,6 +588,11 @@ h3.sub {
 #onLink {
   color: var(--a1);
 }
+/* Under the room's code, on its own line. */
+#onInvite {
+  display: block;
+  margin: 0 auto 10px;
+}
 .keys {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

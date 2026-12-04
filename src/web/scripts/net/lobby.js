@@ -51,6 +51,7 @@ import { makeClock } from "./clock.js";
 import { serverUrl, serverHint } from "./config.js";
 import { freshSeed } from "../rng.js";
 import { PLAYER_COLORS } from "../constants.js";
+import { inviteText, inviteLink } from "../share.js";
 
 const START_TICKS = 180; // a round starts a second and a half after "start"
 
@@ -274,7 +275,33 @@ export function makeLobby({
     players.clear();
   }
 
+  // Send the room's code to friends: the share sheet on a phone, else the
+  // clipboard.
+  async function invite() {
+    const code = conn?.room.code;
+    if (!code) return;
+    const w = doc.defaultView;
+    const note = (t) => ($("onLink").textContent = t);
+    const touch = w?.matchMedia?.("(pointer: coarse)").matches;
+    if (touch && w.navigator.share) {
+      try {
+        await w.navigator.share({ text: inviteText(code) });
+        note("Sent.");
+        return;
+      } catch (e) {
+        if (e?.name === "AbortError") return;
+      }
+    }
+    try {
+      await w.navigator.clipboard.writeText(inviteText(code));
+      note("Copied. Paste it to your friends.");
+    } catch {
+      note(`Couldn't copy it here: send them ${inviteLink(code)}`);
+    }
+  }
+
   $("onHost").addEventListener("click", () => connect(null));
+  $("onInvite").addEventListener("click", invite);
   $("onJoin").addEventListener("click", () => {
     saveName();
     show("onEnter");
@@ -299,6 +326,18 @@ export function makeLobby({
   return {
     open,
     start,
+    // Opened from an invitation's link: straight to joining its room, the
+    // code filled in, with a Join to press (and a name to give first, if
+    // they want).
+    invited(code) {
+      open();
+      if (conn) return;
+      show("onEnter");
+      $("onCode").value = code;
+      say("");
+      $("onLink").textContent = "You've been invited: press Join.";
+      $("onGo").focus();
+    },
     leave: () => drop(),
     close: () => screen.classList.add("hidden"),
     send: (m) => conn?.send(m),

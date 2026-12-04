@@ -34,6 +34,9 @@ import {
   seedCode,
   parseSeedCode,
   findSeedCode,
+  inviteLink,
+  inviteText,
+  roomFromQuery,
 } from "../share.js";
 import { EMOJI, MAX_STROKES } from "../constants.js";
 
@@ -172,4 +175,17 @@ test("a course code pasted in is found in whatever came with it", () => {
   assert.equal(findSeedCode("F00D"), 0xf00d);
   for (const text of ["", "hello", "1234567890", "course 12345"])
     assert.equal(findSeedCode(text), null, text);
+});
+
+test("an invitation to a room: its code and a link that opens on it", () => {
+  assert.equal(
+    inviteLink("KQXM"),
+    "https://hippoherd.com/putthippo/?room=KQXM",
+  );
+  assert.match(inviteText("KQXM"), /KQXM\n/);
+  assert.ok(inviteText("KQXM").endsWith(inviteLink("KQXM")));
+  assert.equal(roomFromQuery({ search: "?room=KQXM" }), "KQXM");
+  assert.equal(roomFromQuery({ search: "?debug&room=kqxm" }), "KQXM");
+  for (const search of ["", "?room=", "?room=KQX", "?room=KQXMZ", "?room=K1XM"])
+    assert.equal(roomFromQuery({ search }), null, search);
 });
