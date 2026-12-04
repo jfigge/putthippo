@@ -16,7 +16,8 @@ rooms and a board, and the web build published at hippoherd.com/putthippo/.
 - **Multi-player.** Up to eight friends in a room, on one course, all putting
   at once. Each hole ends when everyone has holed out.
 - **Free play.** A fresh course from a random seed, or a friend's eight-digit
-  course code. 9 or 18 holes.
+  course code, typed or pasted (with whatever came with it). 9 or 18 holes.
+  `OBSTACLE-CODES.md` lists codes that put each obstacle on the first hole.
 - **The weekly tour.** A harder 18-hole course, new each Monday and the same
   for everyone, laid out from the week (week #1 starts Monday 30 November
   2026). Play it as often as you like: your best round of the week counts,
@@ -52,11 +53,13 @@ On the lane:
 |---|---|---|
 | Ramp | straight tiles, never two running | climbs or drops one step (0.9); pulls the ball back down |
 | Bumper posts | any middle tile, 1–3 | livelier than a rail (restitution 0.95) |
-| Spinner | straight tiles | a blade across the lane, turning 1.0–1.8 rad/s; time it |
-| Gate | straight tiles | a block sliding across the lane; there is always a gap |
+| Spinner | straight tiles | a blade across the lane, turning 1.0–1.8 rad/s; time it; from the second generator 60–100% as long |
+| Gate | straight tiles | a block sliding across the lane; there is always a gap; from the second generator 70–100% as long |
 | Sand | any middle tile | five times the rolling resistance |
 | Water | any middle tile, to one side | a stroke, and back where you putted from; from the second generator, skimmed by a firm putt |
 | Jump | a straight tile before a corner or the cup's tile | a kicker over a chasm (second generator; below) |
+| Rollers | straight tiles, rarely | sine-wave humps rail to rail; settle in a trough or hop the crests (second generator; below) |
+| Mogul field | any middle tile, rarely | a round patch of bumps, half as big again as sand (second generator; below) |
 
 Structures, bridges, jumps and the blimp (below) take a tile of their own.
 
@@ -67,8 +70,14 @@ were all 0.85, and later in a round could sit well into the lane). A ball
 faster than 6 units/s skims across, slowed as by three felts, and sinks if
 it slows below that over the water; a ball in the air passes over it.
 
+A ball that stops where a spinner's blade sweeps is not at rest: the blade
+comes round and knocks it on, and it stays in play until it is out of
+reach. (One the blade can't move, jammed against a rail, rests once the
+blade has gone half round; one held still on a slope, after half a second.)
+
 Par is 2, plus one for two turns, one for five, one for two or more of
-spinner, gate, water and structure, and one for an eleven-tile hole; 2 to 5.
+spinner, gate, water, structure, rollers and moguls, and one for an
+eleven-tile hole; 2 to 5.
 
 Holes are named from two word lists ("Mud Bath", "Lazy Loop").
 
@@ -80,7 +89,7 @@ most one a hole.
 
 | Structure | Doors | Where they go |
 |---|---|---|
-| Windmill | 1 or 3 | four sails turn in front; one down across the middle door shuts it |
+| Windmill | 1 or 3 | four big sails turn in front; one down across the middle door shuts it |
 | House | 2 | each door to an exit in the back wall, or to a drain pipe |
 | Red barn | 3 | the same |
 | Pirate ship | 1 hatch, up a gangplank | out of one of five cannons: three onwards, two back at you |
@@ -95,6 +104,11 @@ most one a hole.
   dark over the ones that send you back, plain from overhead.
 - The ball keeps 80% of its pace through a door, and always enough to clear
   the exit.
+- The windmill's sails are tapered: 0.36 wide at the hub, 1.48 at the tips,
+  so the gaps between them out there are only 55% of the way round. They
+  reach 2.1 from a hub 2.15 up, sweeping just over the felt, so nothing
+  rolls under one. The middle door is shut while a sail (and a ball's
+  width) is across it: about 70% of the time. On every course.
 - The ship's gangplank is a short steep ramp: a soft putt rolls back down.
   Which cannon fires is a hash of the hole's seed and the tick the ball went
   in, so it looks random but replays exactly. Cannons fire at 8.5 units/s.
@@ -138,6 +152,44 @@ round). The rails beside it stop at the lip.
 - Too hard and it flies the corner's far rail: out of bounds, the same.
   Straight on from the run-up, about 40–65% power gets over and stays.
 
+## Rollers and moguls
+
+From the second generator, and rarer than the rest: on a tile with nothing
+else, about one tile in a hundred has rollers and one in fifty a mogul
+field. Both are felt rolled into bumps that rise from the flat and meet it,
+level and flat, at their edges; they keep the felt's green, and the light
+shows their shape.
+
+- **Rollers**: a band 3.2 long across the lane, rail to rail, of two or
+  three whole sine waves (1 − cos), 0.08–0.11 high (up to 0.13 late in a
+  round; three-wave rollers, curving more sharply, 70% of that). Too soft
+  and the ball rolls back and settles in a trough; just right and it rolls
+  up and down every wave; firm and it hops off the crests and still gets
+  past; very hard and it is launched, and may fly a rail.
+- **A mogul field**: a circle of radius 1.65 (half as big again as
+  sand's 1.1, and always clear of the rails), of bumps 0.75–0.96 apart and
+  0.12–0.19 high (more later in a round): two sine waves crossed, a bump on
+  the middle, under a dome that falls to nothing at the edge. It turns and
+  slows a ball, and can hold one in a dip.
+- A ball leaves a crest when the felt falls away faster than gravity can
+  follow it: speed² × the crest's curve > g. Coming down, what counts is how
+  fast it meets the slope, not how fast it falls, so a ball skimming a
+  crest's far side lands softly and keeps its pace.
+- The felt can't hold a ball on a crest or its shoulder: the bumps always
+  roll it down into a trough, and it is at rest only there.
+
+## The cup and the flagstick
+
+The cup is a real hole, as deep as a real one (4 in), lined white at the
+top. A holed ball drops in to the bottom.
+
+The flagstick is in for a putt from off the cup's square and taken out for
+one from on it, as on a green. Which is settled as you line the putt up,
+and stays so to the end of it, even if the ball drops. From the second
+generator the stick is solid: 0.02 thick, 2.3 tall and dead (restitution
+0.3), so a ball that strikes it often drops; on the first generator's
+courses it is only drawn.
+
 ## In the air
 
 Off a jump's lip or out of the lighthouse's lamp the ball flies, falling
@@ -151,6 +203,7 @@ with g = 18, the pull a ramp has.
   wall is no rail: over it is the way on.)
 - Landing, it keeps 65% of its pace; falling faster than 3 units/s it hops
   again with a quarter of its fall. Below a chasm's lip by 0.6, it's gone.
+- Off a roller's or mogul's crest it flies too (above).
 
 ## Bridges
 
@@ -207,6 +260,8 @@ The feel numbers, all in `src/web/scripts/constants.js`:
   by where it is struck from, its angle and power (both rounded to a
   thousandth) and the hole tick it is struck at.
 - Eight strokes and the hole picks you up.
+- Rails are laid tile by tile, but where one tile's runs straight on into the
+  next the ball meets them as one flat rail, not the rounded end of either.
 - In the air and over water: see "In the air" and the water above.
 
 ## Generators
@@ -214,7 +269,8 @@ The feel numbers, all in `src/web/scripts/constants.js`:
 A day's course never changes: players share links and boards for days
 already played. So a new kind of thing on the lane comes with a new
 generator, and the generator is chosen by the day: the second (jumps, the
-lighthouse, the ship's flag, water that varies and can be skimmed) lays out
+lighthouse, the ship's flag, water that varies and can be skimmed, rollers,
+mogul fields, a solid flagstick, spinners and gates of varied length) lays out
 the daily courses from #17 and the weekly tours from week #3, both starting
 Monday 14 December 2026. Earlier days and weeks keep the first, exactly.
 Free play takes the newest; a shared free round says which it was played
@@ -250,7 +306,10 @@ engines can never leave the ghost somewhere the sender wasn't.
 ## Multi-player
 
 Rooms are Duel Hippo's, four-letter codes on the same Worker code, up to
-eight seats. A round sends a few messages a minute, so everything goes
+eight seats. **Invite friends**, under the code, sends it (the share sheet
+on a phone, the clipboard elsewhere) with a link,
+`https://hippoherd.com/putthippo/?room=ABCD`, that opens the game on joining
+that room. A round sends a few messages a minute, so everything goes
 through the room's relay and there is no WebRTC. The organiser — the longest
 in the room — picks Today's course or a new one, and 9 or 18 holes.
 
@@ -310,7 +369,7 @@ lane; felt tiles in alternating greens; slim white rails (1.5 in) with red
 tops. The line art is thin: rails, posts, blades, gates, door frames and
 trim are all sized against the real ball, not a toy one. Sand and water are
 painted, not flat: sand with grains and rake lines, water with ripples that
-drift and a stone rim round every pool.
+drift and a stone rim round every pool. Into the water, a plop.
 
 ## Later
 

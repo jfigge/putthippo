@@ -171,9 +171,12 @@ request: tests, lint, the format check and the web build, and it compiles the
 iPhone app for the simulator.
 
 To release, run `make release VERSION=x.y.z` on a clean, up-to-date `main`.
-It checks the version and the tag, asks, runs the tests and lint, bumps
+It checks the version and the tag, asks, runs the tests and lint, turns
+CHANGELOG.md's Unreleased lines into the version's section and bumps
 `src/package.json` in a "Release vX" commit, tags it, pushes both, and watches
-the Release workflow.
+the Release workflow. Add a line to CHANGELOG.md, under Unreleased, in the
+commit that makes each change: one line each, which hippoherd.com shows under
+"What's changed".
 
 `.github/workflows/release.yml` does a whole release from that one tag:
 

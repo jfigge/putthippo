@@ -1,0 +1,50 @@
+# Changelog
+
+One line per change, newest first: add it under Unreleased in the
+commit that makes the change. `make release VERSION=x.y.z` turns Unreleased
+into that version's section, and hippoherd.com shows every version from 1.0.0.
+
+## Unreleased
+
+- DESIGN.md: rollers, moguls, the flagstick, the windmill's sails, invites and the rest of 1.1.0
+
+## 1.1.0 — 2026-12-04
+
+- Multi-player: Invite friends sends the room code, with a link that opens on joining it
+- Rails: a ball meets them flat where one square's runs into the next
+- DESIGN.md and CLAUDE.md: the second generator and what it brings
+- `tools/codes.mjs` and OBSTACLE-CODES.md: Free play codes that show each obstacle
+- Desktop app: an Edit menu, so copy and paste work in text boxes
+- Course code box: a pasted code is found in whatever came with it; a bad one is flagged
+- Sliding gates: 70-100% long on new courses
+- Windmills: big tapered sails on every course
+- Flagstick: solid on new courses, taken out while the ball lies on the cup's square
+- Rollers and mogul fields: bumpy felt the ball can settle in or hop off (new courses)
+- Spinners: a ball stopped within reach stays in play; new courses' blades 60-100% long
+- Into the water with a plop, not a splash
+- The cup is a real hole the ball drops into
+- Door arches: the felt runs into the doorway, no more flicker
+- Sand and water textures
+- Water: varied sizes, against a rail, and a fast ball skims across
+- Lighthouse: in at the door, out of the lamp the way it pointed as the ball went in
+- Barns: a faint glow round the doors that lead on
+- Pirate ship flag: black fires onwards, red back at you, hoisted and changed as it goes
+- Jumps: a kicker over a chasm; too soft drops in, too hard flies the far rail
+- Shared Free play rounds carry their generator (sF00DCAFEg2); room protocol 3
+- A second generator for day #17 and week #3 on: new obstacles behind gen >= 2, older courses unchanged
+- Store notes: 1.0.2 released, listing corrected for it
+
+## 1.0.2 — 2026-12-03
+
+- Short challenge links: a shared round waits on the match server for three days, so the link stays short enough to tap
+
+## 1.0.1 — 2026-12-02
+
+- Ready for the App Store: store builds and listing
+
+## 1.0.0 — 2026-12-01
+
+- Match the iOS project's Capacitor pin to the lockfile (8.6.3)
+- `make ios` on a phone says whether the build, the install or the launch failed
+- A weekly tour left part way picks up later that week; aim down the sights; what's in the way fades
+- The Mac app, built for the Mac App Store
