@@ -16,29 +16,27 @@ against its length limit: copy it from there.
 
 Tick these off in order; each links to its section.
 
-- [ ] **Release 1.0.1 first.** The store should get this, not 1.0.0: the
-      privacy policy on the website was last updated on 27 November and says
-      nothing of the weekly board, and Apple checks that address. The new one
-      and the sight fixes are on `fix-sights-privacy`.
-  1. Commit and merge that branch, with `store/`.
-  2. On a clean, up-to-date `main`: `make release VERSION=1.0.1`. It ships the
-     desktop and web versions, publishes the privacy page, and uploads the
-     iPhone build to TestFlight.
-  3. Check that <https://hippoherd.com/putthippo/privacy.html> says 1 December
-     and mentions the weekly board. That page and `about/` must both open.
+- [x] **Release 1.0.2.** Done on 3 December 2026: the desktop and web versions
+      are out, the privacy page says 3 December, and the iPhone build is in
+      App Store Connect as 1.0.2 (263371802). The store should get this, not
+      1.0.1, whose share links are thousands of characters long and are cut
+      short in Messages. If 1.0.1 is already with App Review, take it out of
+      review first (its version page ▸ **Remove from Review**).
+- [x] **The listing.** `store/listing.md` is corrected for 1.0.2.
 - [ ] **The portals**, once: agreements, the app record (with macOS added),
-      App Information, age rating, App Privacy, price. [Section 1](#1-one-time-setup-in-apples-portals).
+      App Information, age rating, App Privacy, price. If App Privacy was
+      filled in for 1.0.1, add shared rounds to it. [Section 1](#1-one-time-setup-in-apples-portals).
 - [ ] **iPhone and iPad:** fill in the listing, try the TestFlight build on a
       real phone (and an iPad), submit. [Section 2](#2-the-iphone-and-ipad-app).
 - [ ] **Mac:** test the sandbox with `make mas-dev`, then `make mas` and
-      `make mas-upload` from the v1.0.1 tag, fill in the listing, submit.
-      [Section 3](#3-the-mac-app). Don't upload the 1.0.0 `.pkg` left in
-      `dist/mas-universal/`: it predates the fixes.
+      `make mas-upload` from the v1.0.2 tag, fill in the listing, submit.
+      [Section 3](#3-the-mac-app). Don't upload the 1.0.0 and 1.0.1 `.pkg`s
+      left in `dist/mas-universal/`: they predate the short links.
 - [ ] **After approval:** release, then the website. [Section 4](#4-after-approval).
 
 Already done for the first release: the certificates, the two provisioning
 profiles (the App Store one expires on 7 July 2027) and the API key. The match
-server and both boards are live.
+server, both boards and shared rounds are live.
 
 ## How the pieces fit
 
@@ -112,9 +110,9 @@ when that's empty.
    - **Identifiers ▸ User ID.** The random player id, used for App
      Functionality. Not linked to identity, not used for tracking.
    - **User Content ▸ Gameplay Content.** The initials and strokes the daily
-     and weekly boards keep, and (after 1.0.1) each shared round, with the
-     name on its card, kept for three days. Used for App Functionality. Not
-     linked to identity, not used for tracking.
+     and weekly boards keep, and each shared round, with the name on its card,
+     kept for three days. Used for App Functionality. Not linked to identity,
+     not used for tracking.
    - Nothing else: no accounts, ads, analytics or tracking.
 
    Press **Publish** when it's filled in: unpublished answers block review.
@@ -129,7 +127,8 @@ which are exempt.
 ## 2. The iPhone and iPad app
 
 1. **Store listing.** Open the iOS version page. Its number must be the
-   version being released: if it says `1.0` or `1.0.0`, change it to `1.0.1`.
+   version being released: if it says anything earlier, change it to
+   `1.0.2`.
    - **Screenshots.** Landscape, since the game is landscape only. Each slot
      refuses any size but its own. They go in the listing's order, not their
      numbers':
@@ -145,15 +144,14 @@ which are exempt.
    - **Version release.** Choose **Manually release** if you want both
      platforms to go live together.
 2. **Get the build number.** The tag's Release run has uploaded the build. Its
-   summary page (GitHub ▸ Actions ▸ Release ▸ the v1.0.1 run) says which, and
-   gives the command for step 5: for example `Uploaded Putt Hippo 1.0.1
-   (263362010)`.
+   summary page (GitHub ▸ Actions ▸ Release ▸ the v1.0.2 run) says which, and
+   gives the command for step 5. For 1.0.2 it is `263371802`.
 
    If that job failed or was skipped, upload by hand from the tag. It prints
    the number too:
 
    ```sh
-   git checkout v1.0.1
+   git checkout v1.0.2
    make ios-upload
    ```
 
@@ -163,7 +161,10 @@ which are exempt.
 4. **Play it from TestFlight** (internal testers need no review), on a real
    iPhone and, if you can, an iPad, since a reviewer may use either. Check:
    - Today's course plays from tee to card, with sound; AIM and VIEW work.
-   - **Share** opens the share sheet, and the link opens the round in Safari.
+   - **Share** opens the share sheet, at most one tap later ("Ready. Tap Share
+     again"). In Messages the whole link is underlined, and it opens the
+     challenge in Safari, with your ball as the ghost.
+   - In airplane mode, **Share** sends the card without a challenge.
    - The daily and weekly boards load, and your initials go on.
    - A room with a browser on hippoherd.com joins and plays a hole.
    - In airplane mode, Today's course still plays.
@@ -171,7 +172,7 @@ which are exempt.
 5. **Submit:**
 
    ```sh
-   make ios-submit BUILD_NUMBER_SUBMIT=263362010
+   make ios-submit BUILD_NUMBER_SUBMIT=263371802
    ```
 
    Run it on the tag, as the version comes from `src/package.json`.
@@ -223,7 +224,7 @@ killed at launch).
 ### Test the sandbox first
 
 ```sh
-git checkout v1.0.1
+git checkout v1.0.2
 make mas-dev
 open "dist/mas-dev-arm64/Putt Hippo.app"     # the folder's name follows this Mac's arch
 ```
@@ -236,7 +237,8 @@ only place to see what it refuses. Check:
 - The daily and weekly boards load. This proves the `network.client`
   entitlement.
 - A room with a browser on hippoherd.com joins and plays a hole.
-- **Share** copies the card, and it pastes into another app.
+- **Share** copies the card, it pastes into another app, and its short link
+  (`?s=…`) opens the challenge in the browser.
 - Quit and relaunch: initials, settings and days played are still there, and a
   Weekly tour left part way picks up where it was.
 - About shows no sponsor link; its Privacy link opens the browser. Settings
@@ -257,7 +259,7 @@ APP="dist/mas-universal/Putt Hippo.app"
 codesign -dvvv "$APP" 2>&1 | grep -E "Authority=Apple Distribution|TeamIdentifier=2C564TQ2FY"
 codesign -d --entitlements - --xml "$APP"     # see below
 lipo -archs "$APP/Contents/MacOS/Putt Hippo"  # x86_64 arm64
-pkgutil --check-signature "dist/mas-universal/Putt-Hippo-1.0.1-universal.pkg"
+pkgutil --check-signature "dist/mas-universal/Putt-Hippo-1.0.2-universal.pkg"
 ```
 
 The entitlements are ours (`app-sandbox`, `cs.allow-jit`, `network.client`)
@@ -321,8 +323,9 @@ fix it, then repeat the upload and submit steps.
 - **1.2, user-generated content.** Say that rooms are private (a four-letter
   code), that quick chat is eight set lines with no typing or voice, that
   initials are three letters with rude ones refused, and that
-  hippoherd@gmail.com takes requests to remove a score. Names in a room are
-  free text and aren't filtered, so don't say they are.
+  hippoherd@gmail.com takes requests to remove a score. A shared round is seen
+  only by whoever has its link, and is deleted after three days. Names in a
+  room or on a card are free text and aren't filtered, so don't say they are.
 
 ## Things to know
 
@@ -333,6 +336,8 @@ fix it, then repeat the upload and submit steps.
 - **Progress doesn't carry over to the Mac App Store app.** The sandboxed app
   keeps its data in its own container, so initials, settings and days played
   from the DMG don't move across. The two can be installed side by side.
+- **Card links last three days.** A reviewer who opens one later sees "That
+  challenge has expired", so don't put one in the notes for the reviewer.
 - **Card links open the browser game,** not the installed app: there are no
   universal links. The listing says "in their browser"; keep it so.
 - **Course #1's rule still holds.** Players on an older store version share

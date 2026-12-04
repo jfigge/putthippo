@@ -38,7 +38,7 @@ THINGS IN THE WAY
 • Ramps, spinners, sliding gates, bumper posts, sand and water, with hippos grazing alongside.
 
 SEND YOUR CARD
-Every round ends with a card: a square for each hole, and a link that carries your whole round. Whoever opens it plays the same course in their browser against your ball, rolling as you putted it. Nothing is uploaded; the link is the round.
+Every round ends with a card: a square for each hole, and a short link to your round. Whoever opens it plays the same course in their browser against your ball, rolling as you putted it. Links last three days.
 
 EIGHT AT ONCE
 Make a room and give your friends its four-letter code. Everyone putts at the same time, balls knock into each other, and the standings show after every hole. Play Today's course or a new one with friends on iPhone, iPad, Mac or in a browser. Quick chat has eight set lines, and nothing else can be said.
@@ -73,21 +73,21 @@ Not asked for on a first version. For later ones, the release's changes in a lin
 
 ## Age rating
 
-The questionnaire as the game is. The expected result is **4+**. You sign for these answers, so the four marked **decide** are yours to confirm; each says what it rests on. Read Apple's own definition beside the question in the console as you go.
+The questionnaire as the game is. The expected result is **13+**, from the contests answer; 4+ and 9+ are what the rest would give. You sign for these answers, so the four marked **decide** are yours to confirm; each says what it rests on. Read Apple's own definition beside the question in the console as you go.
 
 | Question | Answer | Why |
 | --- | --- | --- |
 | Parental controls, age assurance | No | There are none. |
 | Unrestricted web access | No | Links in About open the system browser. |
-| User-generated content (**decide**) | No | Apple means broad distribution of what users make. The only public thing a player writes is three letters, A–Z, with rude ones refused by the game and the server. Yes is the cautious answer. |
+| User-generated content (**decide**) | Yes | The cautious answer. Apple means broad distribution of what users make: initials are on public boards, and a shared round, with a free-text name, is open to anyone with its link for three days. Yes alone is still 4+. |
 | Messaging and chat (**decide**) | Yes | Players in a room can send each other eight set lines. Nobody can type or speak. |
 | Advertising | No | |
 | Profanity, horror, alcohol, tobacco and drugs, medical, sexual content, nudity | None | |
 | Cartoon or fantasy violence | None | Nobody is hurt; a ball falls in the water. |
 | Realistic violence | None | |
-| Guns or other weapons (**decide**) | None | The pirate ship's cannons fire a golf ball, at nobody. Read strictly, a cannon is a depiction of a weapon: Infrequent, which makes the rating 9+. |
+| Guns or other weapons (**decide**) | Infrequent | The pirate ship's cannons fire a golf ball, at nobody, but Apple counts any depiction of a weapon. 9+ by itself. |
 | Simulated gambling, gambling, loot boxes | No | |
-| Contests (**decide**) | Infrequent | Apple's definition takes in competing for rankings, which the daily and weekly boards are. No prizes, no entry. Frequent, which a board every day might be called, makes it 13+. |
+| Contests (**decide**) | Frequent | Apple's definition takes in competing for rankings, and there is a new board every day and every week. No prizes, no entry. This is what makes it 13+; Infrequent would leave it at 9+. |
 
 Names (up to 12 characters, in a room and on a card) are free text and aren't checked for rude words. They show only to people with the room's code or the card's link.
 
@@ -96,9 +96,9 @@ Names (up to 12 characters, in a room and on a card) are free text and aren't ch
 From privacy.html, the policy of record (STORE-PUBLISHING.md, section 1.6). Data is collected: **Yes**.
 
 - **Identifiers ▸ User ID:** the random player id. App Functionality; not linked to identity; not used for tracking.
-- **User Content ▸ Gameplay Content:** the initials and strokes on the daily and weekly boards. App Functionality; not linked to identity; not used for tracking.
+- **User Content ▸ Gameplay Content:** the initials and strokes on the daily and weekly boards, and each shared round, with the name on its card, kept for three days. App Functionality; not linked to identity; not used for tracking.
 
-Room names and putts pass through the match server without being stored, so they aren't collected in Apple's sense. A card's link is never sent to a server by the game.
+Room names and putts pass through the match server without being stored, so they aren't collected in Apple's sense.
 
 ## Screenshots
 
