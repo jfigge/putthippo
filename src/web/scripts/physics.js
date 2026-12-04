@@ -51,21 +51,50 @@ import {
   Q_ANGLE,
   Q_POWER,
   MAX_STROKES,
+  STEP_H,
+  WALL_H,
+  WALL_R,
+  HOP,
+  E_LAND,
+  LAND_KEEP,
+  GRASS_Y,
+  CHASM_FALL,
+  WATER_DRAG,
 } from "./constants.js";
 import {
   tileAt,
   slopeAt,
   heightAt,
+  feltOf,
+  gapAt,
+  bumpy,
   spinnerAngle,
   gateOffset,
   sailDown,
   offBridge,
   blimpAt,
+  flagAt,
+  lampAngle,
   DOOR_W,
   STRUCT_FRONT,
   STRUCT_BACK,
   FACE_R,
+  LIGHTHOUSE,
 } from "./course.js";
+
+// The ways a putt can end that cost a stroke and put the ball back where it
+// was putted from: in the water, off a bridge, into a jump's chasm, or out
+// of bounds (over a rail, through the air).
+export const penalty = (result) =>
+  result === "water" ||
+  result === "fell" ||
+  result === "chasm" ||
+  result === "out";
+
+// How fast a ball let go from the lighthouse's lamp flies, so that it lands
+// LIGHTHOUSE.land from the tower's middle.
+const LAMP_V =
+  (LIGHTHOUSE.land - LIGHTHOUSE.out) / Math.sqrt((2 * LIGHTHOUSE.top) / G);
 
 // A shot as it is struck and sent: angle and power rounded, so the sender
 // and everyone replaying it start from the very same numbers.
@@ -82,6 +111,12 @@ export const ballAt = (x, z) => ({ x, z, vx: 0, vz: 0, moving: false });
 
 // Strike `ball` with shot {a, p} at hole tick `k`. Returns the putt in
 // flight: step() it until `done`.
+// Is the flagstick in for a putt from (ball)? On a course whose pin is
+// solid, it is unless the ball lies on the cup's own square, where it's
+// taken out, as on a green.
+export const pinIn = (hole, ball) =>
+  !!hole.pin && tileAt(hole, ball.x, ball.z) !== hole.tiles.at(-1);
+
 export function strike(hole, ball, shot, k) {
   const v = shot.p * V_MAX;
   return {
@@ -94,9 +129,15 @@ export function strike(hole, ball, shot, k) {
     k,
     ticks: 0,
     done: false,
-    result: null, // "rest" | "cup" | "water" | "fell" | "lost"
+    result: null, // "rest" | "cup" | "lost" | a penalty() one
     tunnel: null, // inside a structure: {exit, left} until it comes out
     ride: null, // aboard the blimp: {until} the tick it reaches the far side
+    air: false, // in flight: y is the ball's foot, vy its climb
+    y: 0,
+    vy: 0,
+    wet: false, // skimming over water
+    over: false, // has flown over a rail: out of bounds wherever it lands
+    pin: pinIn(hole, ball), // the flagstick is in, to be hit
     hits: [], // what it struck this step, for sounds: "wall" | "bumper" | …
   };
 }
@@ -111,6 +152,22 @@ function hitAll(putt, hole, k) {
   for (const c of gates(hole, k)) collide(putt, c);
   hitFixed(putt, fixed.posts);
   for (const c of blades(hole, k)) collide(putt, c);
+  if (putt.pin) collide(putt, pinOf(hole));
+}
+
+// The flagstick, as drawn (scene.js): thin, 2.3 tall, and dead, a ball off
+// it keeping little of its pace, so a ball that strikes it often drops.
+const PIN = { r: 0.02, h: 2.3, e: 0.3 };
+const pins = new WeakMap();
+function pinOf(hole) {
+  let c = pins.get(hole);
+  if (!c) {
+    const { x, z } = hole.cup;
+    c = { ax: x, az: z, bx: x, bz: z, r: PIN.r, kind: "pin", e: PIN.e };
+    c.top = heightAt(hole, x, z) + PIN.h;
+    pins.set(hole, c);
+  }
+  return c;
 }
 // Only the ones near enough to touch: a box round each, grown by its radius
 // and the ball's. (collide() would find the rest out of reach anyway.)
@@ -121,6 +178,7 @@ function hitFixed(putt, list) {
 }
 
 // The blimp's barrier and ledge, and a windmill's sail when it is down.
+// (Tall, all of them: no `top`, so a ball in the air hits them too.)
 function* gates(hole, k) {
   const b = hole.blimp;
   if (b) {
@@ -174,6 +232,7 @@ function* gates(hole, k) {
 function* blades(hole, k) {
   for (const s of hole.spinners) {
     const th = spinnerAngle(s, k, DT);
+    const top = heightAt(hole, s.x, s.z) + 0.21;
     const c = Math.cos(th) * s.half,
       n = Math.sin(th) * s.half;
     yield {
@@ -185,6 +244,7 @@ function* blades(hole, k) {
       kind: "spinner",
       e: E_WALL,
       spin: s,
+      top,
     };
   }
   for (const g of hole.gates) {
@@ -192,6 +252,7 @@ function* blades(hole, k) {
     const cx = g.x + g.axis[0] * off,
       cz = g.z + g.axis[1] * off;
     const vel = g.amp * g.w * Math.cos(g.phase + g.w * k * DT);
+    const top = heightAt(hole, g.x, g.z) + 0.3;
     yield {
       ax: cx - g.axis[0] * g.half,
       az: cz - g.axis[1] * g.half,
@@ -202,6 +263,7 @@ function* blades(hole, k) {
       e: E_WALL,
       vx: g.axis[0] * vel,
       vz: g.axis[1] * vel,
+      top,
     };
   }
 }
@@ -225,10 +287,21 @@ function fixedOf(hole) {
       z1: Math.max(c.az, c.bz) + m,
     };
   };
+  // How high each stands, for a ball in the air: a rail its height above
+  // the felt it guards; a face that says (the lighthouse's) its own; the
+  // other buildings' walls, all the way up.
+  const topOf = (w) => {
+    const t = hole.tiles[w.tile];
+    if (!t) return Infinity;
+    if (w.h !== undefined) return t.level * STEP_H + w.h;
+    if (w.deck || w.r !== WALL_R) return Infinity;
+    return Math.max(feltOf(t, w.ax, w.az), feltOf(t, w.bx, w.bz)) + WALL_H;
+  };
   f = {
-    walls: [...hole.walls, ...(hole.faces || [])].map((w) =>
-      boxed({ ...w, kind: "wall", e: E_WALL }),
-    ),
+    walls: [
+      ...hole.walls.map((w) => ({ ...w, rail: true })),
+      ...(hole.faces || []),
+    ].map((w) => boxed({ ...w, kind: "wall", e: E_WALL, top: topOf(w) })),
     posts: hole.bumpers.map((b) =>
       boxed({
         ax: b.x,
@@ -238,6 +311,7 @@ function fixedOf(hole) {
         r: b.r,
         kind: b.hub ? "wall" : "bumper",
         e: b.hub ? E_WALL : E_BUMPER,
+        top: heightAt(hole, b.x, b.z) + (b.hub ? 0.46 : 0.32),
       }),
     ),
   };
@@ -247,6 +321,16 @@ function fixedOf(hole) {
 
 const inside = (list, x, z) =>
   list.some((c) => (x - c.x) ** 2 + (z - c.z) ** 2 < c.r * c.r);
+// The spinner whose blade sweeps where a ball lies, if any: inside its
+// reach, short of the very edge, where a ball the tip has just pushed out
+// stands and is clear of it.
+const sweeper = (h, x, z) =>
+  h.spinners.find(
+    (s) =>
+      (x - s.x) ** 2 + (z - s.z) ** 2 < (s.half + s.r + BALL_R - 0.01) ** 2,
+  );
+const pool = (h, x, z) =>
+  h.waters.find((c) => (x - c.x) ** 2 + (z - c.z) ** 2 < c.r * c.r);
 
 // One step of DT. Mutates and returns the putt.
 export function step(putt) {
@@ -289,18 +373,40 @@ function move(putt) {
     return false;
   }
 
-  // Gravity down a ramp, then rolling resistance against the motion.
+  if (putt.air) {
+    fly(putt, k);
+    putt.ticks++;
+    return true;
+  }
+
+  // Gravity down a ramp, then rolling resistance against the motion. On
+  // rollers and moguls the other way about, and the resistance fading as
+  // the ball comes to a stop, so the felt can't hold a ball on a crest or
+  // its shoulder: it always rolls down into a trough.
   const [sx, sz] = slopeAt(h, putt.x, putt.z);
-  putt.vx += sx * G * DT;
-  putt.vz += sz * G * DT;
+  const lumpy = bumpy(tileAt(h, putt.x, putt.z));
+  if (!lumpy) {
+    putt.vx += sx * G * DT;
+    putt.vz += sz * G * DT;
+  }
   let speed = Math.hypot(putt.vx, putt.vz);
-  const roll = ROLL * (inside(h.sands, putt.x, putt.z) ? SAND : 1);
+  const wet = pool(h, putt.x, putt.z);
+  const roll =
+    ROLL *
+    (inside(h.sands, putt.x, putt.z) ? SAND : 1) *
+    (wet?.skim ? WATER_DRAG : 1);
   if (speed > 0) {
-    const lose = (roll + DRAG * speed) * DT;
+    const lose =
+      ((lumpy ? roll * Math.min(1, speed / STOP) : roll) + DRAG * speed) * DT;
     const k2 = speed > lose ? (speed - lose) / speed : 0;
     putt.vx *= k2;
     putt.vz *= k2;
     speed *= k2;
+  }
+  if (lumpy) {
+    putt.vx += sx * G * DT;
+    putt.vz += sz * G * DT;
+    speed = Math.hypot(putt.vx, putt.vz);
   }
 
   // The cup's lip draws a slow ball the last little way.
@@ -312,8 +418,42 @@ function move(putt) {
     putt.vz += (cdz / cd) * PULL * DT;
   }
 
+  // Skimming onto water, fast enough to cross it: a splash to hear.
+  if (wet?.skim && !putt.wet && speed > wet.skim) putt.hits.push("skim");
+  putt.wet = !!wet;
+
+  const y0 = heightAt(h, putt.x, putt.z);
   putt.x += putt.vx * DT;
   putt.z += putt.vz * DT;
+
+  // Over a jump's lip (or back off the chasm's far edge): into the air,
+  // climbing as the kicker had it climbing.
+  if (gapAt(h, putt.x, putt.z)) {
+    putt.air = true;
+    putt.y = y0;
+    putt.vy = -(sx * putt.vx + sz * putt.vz);
+    putt.wet = false;
+    putt.hits.push("jump");
+    putt.ticks++;
+    return true;
+  }
+
+  // Over a crest of rollers or moguls faster than the felt falls away
+  // beneath it (v² × its curve > G): off the ground, as thrown. Only bumpy
+  // felt is asked, so ramps' and bridges' putts roll as they always have.
+  if (bumpy(tileAt(h, putt.x, putt.z))) {
+    const vy = -(sx * putt.vx + sz * putt.vz);
+    const y = y0 + vy * DT;
+    if (heightAt(h, putt.x, putt.z) < y - (G * DT * DT) / 2 - 1e-5) {
+      putt.air = true;
+      putt.y = y;
+      putt.vy = vy;
+      putt.wet = false;
+      putt.hits.push("hop");
+      putt.ticks++;
+      return true;
+    }
+  }
 
   hitAll(putt, h, k);
   if (enterDoor(putt) || board(putt, k)) {
@@ -326,12 +466,125 @@ function move(putt) {
   return true;
 }
 
+// A step in the air: gravity, and nothing to roll on. It comes down on the
+// felt if it falls onto it from above; one that meets a tile's side below
+// its felt (the chasm's far wall) is knocked back, and keeps falling.
+function fly(putt, k) {
+  const h = putt.hole;
+  const px = putt.x,
+    pz = putt.z,
+    py = putt.y;
+  putt.vy -= G * DT;
+  putt.x += putt.vx * DT;
+  putt.z += putt.vz * DT;
+  putt.y += putt.vy * DT;
+  putt.flat = false;
+  hitAll(putt, h, k);
+  // Over a rail is out of bounds, wherever it comes down: even on the lane
+  // further on. (The lighthouse's harbour wall is no rail: over it is the
+  // way on.)
+  if (!putt.over)
+    for (const w of fixedOf(h).walls)
+      if (w.rail && crosses(px, pz, putt.x, putt.z, w)) putt.over = true;
+  const t = tileAt(h, putt.x, putt.z);
+  if (!t || gapAt(h, putt.x, putt.z)) return;
+  const fy = feltOf(t, putt.x, putt.z);
+  if (putt.y > fy) return;
+  if (bumpy(t)) return touchDown(putt, h);
+  if (py < fy - 0.05) {
+    putt.x = px;
+    putt.z = pz;
+    putt.vx *= -0.3;
+    putt.vz *= -0.3;
+    putt.hits.push("wall");
+    return;
+  }
+  putt.y = fy;
+  putt.hits.push("land");
+  if (-putt.vy > HOP && !putt.over) {
+    putt.vy = -putt.vy * E_LAND;
+    putt.vx *= LAND_KEEP;
+    putt.vz *= LAND_KEEP;
+    return;
+  }
+  putt.air = false;
+  putt.vy = 0;
+  putt.vx *= LAND_KEEP;
+  putt.vz *= LAND_KEEP;
+}
+
+// Is the ball at the bottom of a dip in the felt (nowhere lower just round
+// it)?
+function trough(h, putt) {
+  const y = heightAt(h, putt.x, putt.z);
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4;
+    const x = putt.x + Math.cos(a) * 0.04,
+      z = putt.z + Math.sin(a) * 0.04;
+    if (tileAt(h, x, z) && heightAt(h, x, z) < y - 1e-4) return false;
+  }
+  return true;
+}
+
+// Down onto rollers or moguls, whose felt slopes: what counts is how fast it
+// meets the felt, not how fast it falls, so a ball skimming a crest's far
+// side comes down on it softly and keeps its pace.
+function touchDown(putt, h) {
+  const t = tileAt(h, putt.x, putt.z);
+  const [sx, sz] = slopeAt(h, putt.x, putt.z);
+  const vf = -(sx * putt.vx + sz * putt.vz); // the felt's own climb under it
+  const into = vf - putt.vy;
+  putt.y = feltOf(t, putt.x, putt.z);
+  if (into > 0.4) putt.hits.push("land");
+  if (into > HOP && !putt.over) {
+    putt.vy = vf + into * E_LAND;
+    putt.vx *= LAND_KEEP;
+    putt.vz *= LAND_KEEP;
+    return;
+  }
+  const keep = 1 - (1 - LAND_KEEP) * Math.min(1, Math.max(0, into) / HOP);
+  putt.air = false;
+  putt.vy = 0;
+  putt.vx *= keep;
+  putt.vz *= keep;
+}
+
+// Does the step from (ax, az) to (bx, bz) cross capsule c's line?
+function crosses(ax, az, bx, bz, c) {
+  const side = (px, pz, qx, qz, rx, rz) =>
+    Math.sign((qx - px) * (rz - pz) - (qz - pz) * (rx - px));
+  return (
+    side(c.ax, c.az, c.bx, c.bz, ax, az) *
+      side(c.ax, c.az, c.bx, c.bz, bx, bz) <
+      0 &&
+    side(ax, az, bx, bz, c.ax, c.az) * side(ax, az, bx, bz, c.bx, c.bz) < 0
+  );
+}
+
 // The second half: has it dropped, gone in the water, off the lane, or
 // stopped?
 function settle(putt) {
   const h = putt.hole;
   const speed = Math.hypot(putt.vx, putt.vz);
   const flat = putt.flat;
+  if (putt.over && !putt.air)
+    return finish(putt, "out", putt.from.x, putt.from.z);
+  if (putt.air) {
+    // Down into a jump's chasm, or onto the grass beyond the rails.
+    const t = tileAt(h, putt.x, putt.z);
+    if (t && putt.y < feltOf(t, putt.x, putt.z) - CHASM_FALL)
+      return finish(
+        putt,
+        gapAt(h, putt.x, putt.z) ? "chasm" : "out",
+        putt.from.x,
+        putt.from.z,
+      );
+    if (!t && putt.y <= GRASS_Y)
+      return finish(putt, "out", putt.from.x, putt.from.z);
+    if (putt.ticks >= MAX_TICKS)
+      return finish(putt, "lost", putt.from.x, putt.from.z);
+    return putt;
+  }
   if (
     Math.hypot(h.cup.x - putt.x, h.cup.z - putt.z) < CUP_R - BALL_R * 0.35 &&
     speed < CAPTURE
@@ -339,11 +592,32 @@ function settle(putt) {
     return finish(putt, "cup", h.cup.x, h.cup.z);
   if (offBridge(h, putt.x, putt.z))
     return finish(putt, "fell", putt.from.x, putt.from.z);
-  if (inside(h.waters, putt.x, putt.z))
+  const wet = pool(h, putt.x, putt.z);
+  if (wet && !(wet.skim && speed > wet.skim))
     return finish(putt, "water", putt.from.x, putt.from.z);
   if (!tileAt(h, putt.x, putt.z))
     return finish(putt, "lost", putt.from.x, putt.from.z);
-  if (flat && speed < STOP) return finish(putt, "rest", putt.x, putt.z);
+  // Stopped where a spinner's blade sweeps, it isn't at rest: the blade
+  // will come round and hit it, so it stays in play until it's knocked
+  // out of reach. A ball the blade can't move (jammed against a rail by
+  // it) is at rest once the blade has gone half round, both ends past it.
+  // Off the flat, it's at rest once it has stayed put for half a second:
+  // held on a slope against a rail, or come to the bottom of a trough.
+  if (speed < STOP) {
+    const s = sweeper(h, putt.x, putt.z);
+    if (!putt.held) [putt.hx, putt.hz] = [putt.x, putt.z];
+    putt.held = (putt.held || 0) + 1;
+    const wait = s ? Math.PI / Math.abs(s.w) / DT + 1 : flat ? 0 : 60;
+    if (putt.held > wait) {
+      const still = Math.hypot(putt.x - putt.hx, putt.z - putt.hz) < 0.01;
+      // On rollers and moguls, only in a trough: a ball creeping off a
+      // crest is still going.
+      const settled = !bumpy(tileAt(h, putt.x, putt.z)) || trough(h, putt);
+      if (s || flat || (still && settled))
+        return finish(putt, "rest", putt.x, putt.z);
+      putt.held = 0;
+    }
+  } else putt.held = 0;
   if (putt.ticks >= MAX_TICKS) return finish(putt, "rest", putt.x, putt.z);
   return putt;
 }
@@ -412,9 +686,33 @@ function emerge(putt) {
   const { st, exit, speed, k } = putt.tunnel;
   putt.tunnel = null;
   const v = Math.max(3.2, Math.min(9, speed * 0.8));
+  if (exit.kind === "lamp") {
+    // Up the stairs and out of the lamp, the way it was pointing as the
+    // ball went in the door: so the beam, when you get the ball there,
+    // shows where it will land.
+    const th = lampAngle(st.lamp, k, DT);
+    const c = Math.cos(th),
+      s = Math.sin(th);
+    const tile = putt.hole.tiles[st.tile];
+    putt.x = st.tower.x + c * LIGHTHOUSE.out;
+    putt.z = st.tower.z + s * LIGHTHOUSE.out;
+    putt.air = true;
+    putt.y = tile.level * STEP_H + LIGHTHOUSE.top;
+    putt.vy = 0;
+    putt.vx = c * LAMP_V;
+    putt.vz = s * LAMP_V;
+    putt.hits.push("lamp");
+    return;
+  }
   if (exit.kind === "cannons") {
-    // Boom: out of whichever cannon the entry tick picks, hard.
-    const gun = exit.cannons[pick(putt.hole.seed, k, exit.cannons.length)];
+    // Boom: out of whichever cannon the entry tick picks, hard; or, under a
+    // flag, one on the side it says (black: onwards; red: back at you).
+    let guns = exit.cannons;
+    if (exit.flag) {
+      const side = flagAt(exit.flag, putt.hole.seed, k).jolly ? 1 : -1;
+      guns = guns.filter((g) => g.side === side);
+    }
+    const gun = guns[pick(putt.hole.seed, k, guns.length)];
     const a =
       gun.side > 0
         ? STRUCT_BACK + FACE_R + BALL_R + 0.06
@@ -477,6 +775,7 @@ function collide(putt, c) {
   const reach = BALL_R + c.r;
   if (dist >= reach) return;
   if (c.oneWay && putt.vx * c.oneWay[0] + putt.vz * c.oneWay[1] >= 0) return;
+  if (putt.air && c.top !== undefined && putt.y >= c.top) return;
   if (dist < 1e-9) {
     nx = -putt.vx;
     nz = -putt.vz;
@@ -588,7 +887,7 @@ export function worldStep(world, shots = []) {
 
 function rested(b, ev) {
   // Knocked into the water by someone else's ball: put back, no stroke.
-  if ((b.result === "water" || b.result === "fell") && b.byShot) b.strokes++;
+  if (penalty(b.result) && b.byShot) b.strokes++;
   if (b.result === "cup") b.out = 1;
   else if (b.strokes >= MAX_STROKES) {
     b.strokes = MAX_STROKES;
@@ -602,6 +901,7 @@ function rested(b, ev) {
 // structure, aboard the blimp or out of the hole is in nobody's way.
 function contact(world, a, b, k) {
   if (a.out || b.out || a.tunnel || b.tunnel || a.ride || b.ride) return;
+  if (a.air || b.air) return;
   if (a.done && b.done) return;
   let nx = b.x - a.x,
     nz = b.z - a.z;
@@ -641,6 +941,8 @@ function wake(b, k) {
     from: { x: b.x, z: b.z },
     k,
     ticks: 0,
+    held: 0,
+    pin: pinIn(b.hole, b),
     done: false,
     result: null,
     byShot: false,

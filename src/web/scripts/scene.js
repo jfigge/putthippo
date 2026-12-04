@@ -32,8 +32,10 @@ import {
   WALL_H,
   BALL_R,
   CUP_R,
+  CUP_DEPTH,
   COLORS,
   DT,
+  GRASS_Y,
 } from "./constants.js";
 import {
   heightAt,
@@ -41,15 +43,20 @@ import {
   spinnerAngle,
   gateOffset,
   sailAngle,
+  SAILS,
   DOOR_W,
   STRUCT_FRONT,
   STRUCT_BACK,
   LANE_HALF,
   PLANK,
+  LIGHTHOUSE,
   blimpAt,
+  flagAt,
+  lampAngle,
 } from "./course.js";
+import { mulberry32 } from "./rng.js";
 
-const BASE_Y = -1.0; // how far below level 0 a tile's sides reach
+const BASE_Y = GRASS_Y; // how far down a tile's sides reach: the grass
 const RAIL_FOOT = 0.1; // how far a rail reaches below the felt it guards
 
 export function makeScene(renderer) {
@@ -82,6 +89,15 @@ export function makeScene(renderer) {
   ground.receiveShadow = true;
   scene.add(ground);
 
+  // Sand and water are painted, not flat: grains and rake lines, ripples
+  // that drift. Drawn once here from a fixed seed, so every machine paints
+  // them alike (scene.js may draw randomness, but needn't).
+  const sandTex = painted(sandPaint);
+  const waterTex = painted(waterPaint);
+  const pondTex = waterTex.clone();
+  pondTex.needsUpdate = true;
+  pondTex.repeat.set(5, 3);
+
   const mats = {
     felt: new THREE.MeshLambertMaterial({ color: COLORS.felt }),
     feltDark: new THREE.MeshLambertMaterial({ color: COLORS.feltDark }),
@@ -91,6 +107,16 @@ export function makeScene(renderer) {
     tee: new THREE.MeshLambertMaterial({ color: 0x1f7a33 }),
     cup: new THREE.MeshBasicMaterial({ color: COLORS.cup }),
     lip: new THREE.MeshBasicMaterial({ color: 0xe8efe4 }),
+    // Inside the cup: the liner's white band at the top, darker down it.
+    liner: new THREE.MeshLambertMaterial({
+      color: 0xe8efe4,
+      side: THREE.BackSide,
+    }),
+    well: new THREE.MeshLambertMaterial({
+      color: 0x2a2f2a,
+      side: THREE.BackSide,
+    }),
+    none: new THREE.MeshBasicMaterial({ visible: false }),
     flag: new THREE.MeshLambertMaterial({
       color: COLORS.flag,
       side: THREE.DoubleSide,
@@ -101,12 +127,13 @@ export function makeScene(renderer) {
     hub: new THREE.MeshLambertMaterial({ color: 0x9aa3b5 }),
     spinner: new THREE.MeshLambertMaterial({ color: COLORS.spinner }),
     gate: new THREE.MeshLambertMaterial({ color: COLORS.gate }),
-    sand: new THREE.MeshLambertMaterial({ color: COLORS.sand }),
+    sand: new THREE.MeshLambertMaterial({ map: sandTex }),
     water: new THREE.MeshLambertMaterial({
-      color: COLORS.water,
+      map: waterTex,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
     }),
+    shore: new THREE.MeshLambertMaterial({ color: COLORS.shore }),
     trunk: new THREE.MeshLambertMaterial({ color: 0x6b4a2b }),
     plank: new THREE.MeshLambertMaterial({ color: 0x8a5a33 }),
     post: new THREE.MeshLambertMaterial({ color: 0xb07a45 }),
@@ -172,7 +199,44 @@ export function makeScene(renderer) {
       flatShading: true,
     }),
     band: new THREE.MeshLambertMaterial({ color: COLORS.brand }),
-    pond: new THREE.MeshLambertMaterial({ color: 0x2f8fd0 }),
+    pond: new THREE.MeshLambertMaterial({ map: pondTex, color: 0xcfe6ff }),
+    // A pirate ship's red flag: back at you.
+    redFlag: new THREE.MeshLambertMaterial({
+      color: 0xd8241c,
+      side: THREE.DoubleSide,
+    }),
+    // The lighthouse: its stripes, its lamp and the beam.
+    lightRed: new THREE.MeshLambertMaterial({ color: 0xc8322a }),
+    lamp: new THREE.MeshBasicMaterial({ color: 0xfff2a8 }),
+    beam: new THREE.MeshBasicMaterial({
+      color: 0xfff3b0,
+      transparent: true,
+      opacity: 0.2,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+    // The jump's chasm: rock, and dark below.
+    chasm: new THREE.MeshLambertMaterial({
+      color: 0x5b4a3a,
+      flatShading: true,
+    }),
+    // A barn door that leads on: the faintest warm glow round its edge, and
+    // a lit skylight over it, seen from above.
+    hint: new THREE.MeshBasicMaterial({
+      color: 0xffe7a0,
+      transparent: true,
+      opacity: 0.14,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+    skyLit: new THREE.MeshLambertMaterial({
+      color: 0x8f9ea8,
+      emissive: 0xffd27a,
+      emissiveIntensity: 0.22,
+    }),
+    skyDark: new THREE.MeshLambertMaterial({ color: 0x77858f }),
     arrow: new THREE.MeshBasicMaterial({ color: 0xffd23f }),
     barrier: new THREE.MeshLambertMaterial({ color: 0xff5a4e }),
     smoke: new THREE.MeshLambertMaterial({
@@ -194,7 +258,16 @@ export function makeScene(renderer) {
   };
 
   let group = null;
-  let live = { spinners: [], gates: [], flag: null, sails: [], blimp: null };
+  let live = {
+    spinners: [],
+    gates: [],
+    flag: null,
+    sails: [],
+    blimp: null,
+    flags: [],
+    lamps: [],
+    pin: [],
+  };
   let blockers = []; // what may fade when it is in the way (occlude)
   let lows = []; // and what may only down the sights: rails, bumpers, gates
 
@@ -205,12 +278,27 @@ export function makeScene(renderer) {
       group.traverse((o) => o.geometry && o.geometry.dispose());
     }
     group = new THREE.Group();
-    live = { spinners: [], gates: [], flag: null, sails: [], blimp: null };
+    live = {
+      spinners: [],
+      gates: [],
+      flag: null,
+      sails: [],
+      blimp: null,
+      flags: [],
+      lamps: [],
+      pin: [],
+    };
     blockers = [];
     lows = [];
 
     hole.tiles.forEach((t, i) =>
-      group.add(t.bridge ? bridgeMesh(t) : tileMesh(hole, t, i)),
+      group.add(
+        t.bridge
+          ? bridgeMesh(t)
+          : t.jump
+            ? jumpMesh(t, i)
+            : tileMesh(hole, t, i),
+      ),
     );
     if (hole.blimp) blimpParts(hole, hole.blimp);
     for (const st of hole.structures || []) {
@@ -236,25 +324,42 @@ export function makeScene(renderer) {
     tee.receiveShadow = true;
     group.add(tee);
 
-    // The cup, its flag and the pole's shadow-casting pennant.
+    // The cup: a real hole in the last tile's felt (tileMesh), lined, a
+    // ball's fall deep, with its flag and the pole's shadow-casting pennant.
     const cy = heightAt(hole, hole.cup.x, hole.cup.z);
-    const cup = new THREE.Mesh(new THREE.CircleGeometry(CUP_R, 28), mats.cup);
-    cup.rotation.x = -Math.PI / 2;
-    cup.position.set(hole.cup.x, cy + 0.012, hole.cup.z);
-    group.add(cup);
-    // A real cup is small: a pale liner's edge so it reads from afar.
+    const band = 0.06;
+    for (const [mat, y0, y1] of [
+      [mats.liner, cy - band, cy],
+      [mats.well, cy - CUP_DEPTH, cy - band],
+    ]) {
+      const wall = new THREE.Mesh(
+        new THREE.CylinderGeometry(CUP_R, CUP_R, y1 - y0, 32, 1, true),
+        mat,
+      );
+      wall.position.set(hole.cup.x, (y0 + y1) / 2, hole.cup.z);
+      wall.receiveShadow = true;
+      group.add(wall);
+    }
+    const bottom = new THREE.Mesh(
+      new THREE.CircleGeometry(CUP_R, 32),
+      mats.cup,
+    );
+    bottom.rotation.x = -Math.PI / 2;
+    bottom.position.set(hole.cup.x, cy - CUP_DEPTH, hole.cup.z);
+    group.add(bottom);
+    // A real cup is small: a pale edge round it so it reads from afar.
     const lip = new THREE.Mesh(
       new THREE.RingGeometry(CUP_R, CUP_R + 0.025, 32),
       mats.lip,
     );
     lip.rotation.x = -Math.PI / 2;
-    lip.position.set(hole.cup.x, cy + 0.013, hole.cup.z);
+    lip.position.set(hole.cup.x, cy + 0.004, hole.cup.z);
     group.add(lip);
     const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.02, 0.02, 2.3, 8),
+      new THREE.CylinderGeometry(0.02, 0.02, 2.3 + CUP_DEPTH, 8),
       mats.pole,
     );
-    pole.position.set(hole.cup.x, cy + 1.15, hole.cup.z);
+    pole.position.set(hole.cup.x, cy + (2.3 - CUP_DEPTH) / 2, hole.cup.z);
     pole.castShadow = true;
     group.add(pole);
     const shape = new THREE.Shape();
@@ -266,9 +371,22 @@ export function makeScene(renderer) {
     flag.castShadow = true;
     group.add(flag);
     live.flag = flag;
+    live.pin = [pole, flag];
 
-    for (const s of hole.sands) group.add(patch(hole, s, mats.sand, 0.014));
-    for (const w of hole.waters) group.add(patch(hole, w, mats.water, 0.016));
+    for (const s of hole.sands)
+      group.add(patch(hole, s, mats.sand, 0.014, 1.6));
+    for (const w of hole.waters) {
+      group.add(patch(hole, w, mats.water, 0.016, 2.2));
+      // A stone edge, so a pool of any size reads at a glance.
+      const rim = new THREE.Mesh(
+        new THREE.RingGeometry(w.r, w.r + 0.06, 40),
+        mats.shore,
+      );
+      rim.rotation.x = -Math.PI / 2;
+      rim.position.set(w.x, heightAt(hole, w.x, w.z) + 0.017, w.z);
+      rim.receiveShadow = true;
+      group.add(rim);
+    }
 
     for (const b of hole.bumpers) {
       const y = heightAt(hole, b.x, b.z);
@@ -320,10 +438,13 @@ export function makeScene(renderer) {
     return group;
   }
 
-  // A tile is a box whose top follows the felt: flat, or sloping on a ramp.
-  // Alternate tiles take the darker felt, so the lane reads as squares.
+  // A tile is a box whose top follows the felt: flat, sloping on a ramp,
+  // or (finely cut, so the light shows its shape) rolled into rollers or
+  // moguls. Alternate tiles take the darker felt, so the lane reads as
+  // squares.
   function tileMesh(hole, t, i) {
-    const g = new THREE.BoxGeometry(TILE, 1, TILE, 1, 1, 1);
+    const n = t.moguls ? 96 : t.rollers ? 56 : 1;
+    const g = new THREE.BoxGeometry(TILE, 1, TILE, n, 1, n);
     const pos = g.attributes.position;
     for (let v = 0; v < pos.count; v++) {
       const top = pos.getY(v) > 0;
@@ -333,7 +454,118 @@ export function makeScene(renderer) {
     }
     g.computeVertexNormals();
     const top = i % 2 ? mats.feltDark : mats.felt;
+    // The cup's tile (always flat) has its felt laid separately, with the
+    // cup cut out of it.
+    const cupped = i === hole.tiles.length - 1 && !t.ramp;
     const m = new THREE.Mesh(g, [
+      mats.side,
+      mats.side,
+      cupped ? mats.none : top,
+      mats.side,
+      mats.side,
+      mats.side,
+    ]);
+    m.position.set(t.cx, 0, t.cz);
+    m.receiveShadow = true;
+    if (!cupped) return m;
+    const H = TILE / 2;
+    const felt = new THREE.Shape();
+    felt.moveTo(-H, -H);
+    felt.lineTo(H, -H);
+    felt.lineTo(H, H);
+    felt.lineTo(-H, H);
+    felt.closePath();
+    const hole2 = new THREE.Path();
+    // Shape y runs to world −z once laid flat.
+    hole2.absarc(
+      hole.cup.x - t.cx,
+      -(hole.cup.z - t.cz),
+      CUP_R,
+      0,
+      Math.PI * 2,
+      true,
+    );
+    felt.holes.push(hole2);
+    const sheet = new THREE.Mesh(new THREE.ShapeGeometry(felt, 40), top);
+    sheet.rotation.x = -Math.PI / 2;
+    sheet.position.y = t.level * STEP_H;
+    sheet.receiveShadow = true;
+    m.add(sheet);
+    return m;
+  }
+
+  const feltAt = feltOf;
+
+  // A jump's tile: the flat run-up, the kicker (planks, a hazard edge at the
+  // lip), and the chasm from the lip to the tile's far edge: rock sides
+  // dropping away and darkness below. The far cliff is the next tile's side.
+  function jumpMesh(t, i) {
+    const j = t.jump;
+    const g = laneFrame(t.cx, 0, t.cz, j.dir);
+    const y0 = t.level * STEP_H,
+      foot = j.lip - j.len,
+      gap = TILE / 2 - j.lip;
+    g.add(slab(-TILE / 2, foot, y0, y0, i % 2 ? mats.feltDark : mats.felt));
+    g.add(slab(foot, j.lip, y0, y0 + j.rise, mats.plank));
+    const tilt = Math.atan2(j.rise, j.len);
+    for (let k = 1; k < 6; k++) {
+      const a = foot + (j.len * k) / 6;
+      const slat = box(
+        0.035,
+        0.02,
+        TILE - 0.2,
+        mats.hullDark,
+        a,
+        y0 + (j.rise * k) / 6 + 0.01,
+        0,
+      );
+      slat.rotation.z = tilt;
+      g.add(slat);
+    }
+    for (let k = 0; k < 8; k++)
+      g.add(
+        box(
+          0.05,
+          0.03,
+          TILE / 8 - 0.02,
+          k % 2 ? mats.iron : mats.bumper,
+          j.lip - 0.025,
+          y0 + j.rise + 0.012,
+          -TILE / 2 + (TILE / 8) * (k + 0.5),
+        ),
+      );
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(gap, TILE), mats.deep);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(j.lip + gap / 2, BASE_Y + 0.02, 0);
+    g.add(floor);
+    for (const s of [-1, 1]) {
+      const rock = box(
+        gap,
+        y0 - 0.12 - BASE_Y,
+        0.3,
+        mats.chasm,
+        j.lip + gap / 2,
+        (y0 - 0.12 + BASE_Y) / 2,
+        s * (TILE / 2 - 0.15),
+      );
+      g.add(rock);
+    }
+    return g;
+  }
+
+  // A block of lane in a lane frame, from a0 to a1 along it, rail to rail
+  // across, its top rising straight from ya to yb, its sides down to BASE_Y.
+  function slab(a0, a1, ya, yb, top) {
+    const len = a1 - a0;
+    const geo = new THREE.BoxGeometry(len, 1, TILE);
+    const pos = geo.attributes.position;
+    for (let v = 0; v < pos.count; v++) {
+      const u = pos.getX(v) / len + 0.5;
+      pos.setY(v, pos.getY(v) > 0 ? ya + (yb - ya) * u : BASE_Y);
+    }
+    geo.translate(a0 + len / 2, 0, 0);
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, [
       mats.side,
       mats.side,
       top,
@@ -341,12 +573,10 @@ export function makeScene(renderer) {
       mats.side,
       mats.side,
     ]);
-    m.position.set(t.cx, 0, t.cz);
     m.receiveShadow = true;
+    m.castShadow = true;
     return m;
   }
-
-  const feltAt = feltOf;
 
   // A group placed at (x, z) on the felt and turned so its local +x runs
   // along `dir` and local +z across the lane to the right.
@@ -429,8 +659,14 @@ export function makeScene(renderer) {
     shape.lineTo(width / 2, height);
     shape.lineTo(-width / 2, height);
     shape.closePath();
+    // A doorway on the felt is cut a little below it, so the tunnel's floor
+    // sits under the felt rather than level with it (where the two fought
+    // to be drawn, and flickered) and the felt runs in.
+    const sink = y0 === 0 ? 0.03 : 0;
     for (const c of doors)
-      shape.holes.push(doorOutline(THREE.Path, sgn * c, w, y0, h, arch));
+      shape.holes.push(
+        doorOutline(THREE.Path, sgn * c, w, y0 - sink, h + sink, arch),
+      );
     const geo = new THREE.ExtrudeGeometry(shape, {
       depth,
       bevelEnabled: false,
@@ -461,11 +697,13 @@ export function makeScene(renderer) {
           THREE.Shape,
           sgn * c,
           w + 0.07,
-          y0,
-          h + 0.035,
+          y0 - sink,
+          h + 0.035 + sink,
           arch,
         );
-        f.holes.push(doorOutline(THREE.Path, sgn * c, w, y0, h, arch));
+        f.holes.push(
+          doorOutline(THREE.Path, sgn * c, w, y0 - sink, h + sink, arch),
+        );
         const fm = new THREE.Mesh(
           new THREE.ExtrudeGeometry(f, {
             depth: 0.03,
@@ -569,6 +807,7 @@ export function makeScene(renderer) {
       // its X; a cross-brace on each door's lintel.
       for (const d of st.doors)
         g.add(box(0.03, 0.03, DOOR_W, mats.trim, fx - 0.03, 0.7, d.c));
+      barnHints(g, st);
       g.add(box(0.04, 0.5, 0.6, mats.door, fx, 1.25, 0));
       for (const s of [-1, 1]) {
         const x = box(0.03, 0.7, 0.03, mats.trim, fx - 0.02, 1.25, 0);
@@ -576,7 +815,9 @@ export function makeScene(renderer) {
         g.add(x);
       }
     } else if (st.kind === "ship") {
-      shipParts(g, D, W, fx, bx);
+      shipParts(g, D, W, fx, bx, hole, st);
+    } else if (st.kind === "lighthouse") {
+      lighthouseParts(g, hole, st);
     } else {
       // A windmill: a stone wall rail to rail, the tower on it, and four
       // sails turning in front of the middle door.
@@ -595,7 +836,7 @@ export function makeScene(renderer) {
       cap.castShadow = true;
       g.add(tower, cap);
       const hub = new THREE.Group();
-      hub.position.set(STRUCT_FRONT - 0.14, 2.15, 0);
+      hub.position.set(STRUCT_FRONT - 0.14, SAILS.hub, 0);
       const boss = new THREE.Mesh(
         new THREE.CylinderGeometry(0.12, 0.12, 0.2, 10),
         mats.hub,
@@ -605,10 +846,7 @@ export function makeScene(renderer) {
       for (let k = 0; k < 4; k++) {
         const arm = new THREE.Group();
         arm.rotation.x = (k * Math.PI) / 2;
-        const sail = box(0.025, 1.6, 0.36, mats.sail, 0, -1.1, 0.12);
-        const spar = box(0.035, 1.95, 0.035, mats.post, 0, -0.98, 0);
-        const tip = box(0.03, 0.12, 0.37, mats.spinner, 0, -1.84, 0.12);
-        arm.add(spar, sail, tip);
+        arm.add(...sailParts());
         hub.add(arm);
       }
       g.add(hub);
@@ -617,10 +855,202 @@ export function makeScene(renderer) {
     return g;
   }
 
+  // A windmill sail (course.js SAILS), down its arm (−y) from the hub: a
+  // tapered cloth on a spar, wide at the tip, which is edged red.
+  function sailParts() {
+    const S = SAILS,
+      edge = 0.12;
+    const cloth = new THREE.Shape();
+    cloth.moveTo(-S.inner / 2, -S.from);
+    cloth.lineTo(S.inner / 2, -S.from);
+    cloth.lineTo(S.outer / 2, -(S.to - edge));
+    cloth.lineTo(-S.outer / 2, -(S.to - edge));
+    cloth.closePath();
+    const out = [];
+    const flat = (shape, mat) => {
+      const m = new THREE.Mesh(
+        new THREE.ExtrudeGeometry(shape, { depth: 0.025, bevelEnabled: false }),
+        mat,
+      );
+      // The shape's width (x) across the arm (z), its thickness along x.
+      m.rotation.y = Math.PI / 2;
+      m.position.x = -0.0125;
+      m.castShadow = true;
+      out.push(m);
+    };
+    flat(cloth, mats.sail);
+    const tip = new THREE.Shape();
+    tip.moveTo(-S.outer / 2, -(S.to - edge));
+    tip.lineTo(S.outer / 2, -(S.to - edge));
+    tip.lineTo(S.outer / 2, -S.to);
+    tip.lineTo(-S.outer / 2, -S.to);
+    tip.closePath();
+    flat(tip, mats.spinner);
+    const spar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.035, S.to - 0.05, 0.035),
+      mats.post,
+    );
+    spar.position.set(0.02, -(S.to - 0.05) / 2, 0);
+    spar.castShadow = true;
+    out.push(spar);
+    return out;
+  }
+
+  // Which barn doors lead on, for those who look: a faint warm glow round
+  // the edge of each that does (light from the way through), and a skylight
+  // over every door on the roof's front slope, lit over the ones that lead
+  // on and dark over the ones that send you back, plain from overhead.
+  function barnHints(g, st) {
+    const slope = Math.atan2(0.4, 0.72);
+    for (const d of st.doors) {
+      const on = d.exit.kind === "onward";
+      if (on) {
+        const glow = doorOutline(THREE.Shape, -d.c, DOOR_W + 0.26, 0, 0.79);
+        glow.holes.push(doorOutline(THREE.Path, -d.c, DOOR_W + 0.08, 0, 0.7));
+        const m = new THREE.Mesh(new THREE.ShapeGeometry(glow), mats.hint);
+        m.rotation.y = Math.PI / 2;
+        m.position.x = STRUCT_FRONT - 0.07;
+        m.renderOrder = 3;
+        g.add(m);
+      }
+      const sky = box(
+        0.3,
+        0.02,
+        0.34,
+        on ? mats.skyLit : mats.skyDark,
+        -0.36 - Math.sin(slope) * 0.012,
+        1.6 + 0.75 + Math.cos(slope) * 0.012,
+        d.c,
+      );
+      sky.rotation.z = slope;
+      sky.castShadow = false;
+      g.add(sky);
+    }
+  }
+
+  // A lighthouse on a harbour wall across the lane: a square stone base
+  // with its door toward the tee, the wall on from its back corners to the
+  // rails, a red-and-white tower, the gallery and the lamp, whose beam
+  // (turning with lampAngle) reaches down to where a ball going in the
+  // door now would land.
+  function lighthouseParts(g, hole, st) {
+    const L = LIGHTHOUSE,
+      B = L.base,
+      f = L.at - B,
+      b = L.at + B;
+    g.add(
+      doorWall({
+        width: 2 * B,
+        height: L.baseH,
+        doors: [0],
+        h: 0.56,
+        arch: true,
+        at: f,
+        mat: mats.stone,
+        inner: mats.stoneIn,
+        frame: mats.stoneLight,
+      }),
+    );
+    g.add(
+      box(
+        2 * B - RECESS,
+        L.baseH,
+        2 * B,
+        mats.stone,
+        L.at + RECESS / 2,
+        L.baseH / 2,
+        0,
+      ),
+    );
+    g.add(
+      box(
+        2 * B + 0.1,
+        0.07,
+        2 * B + 0.1,
+        mats.stoneLight,
+        L.at,
+        L.baseH + 0.035,
+        0,
+      ),
+    );
+    const run = LANE_HALF - B;
+    for (const s of [-1, 1]) {
+      g.add(
+        box(0.16, L.wallH, run, mats.stone, b, L.wallH / 2, s * (B + run / 2)),
+      );
+      g.add(
+        box(
+          0.22,
+          0.06,
+          run,
+          mats.stoneLight,
+          b,
+          L.wallH + 0.03,
+          s * (B + run / 2),
+        ),
+      );
+    }
+    // The tower, in bands, narrowing as it climbs.
+    const y0 = L.baseH + 0.07,
+      bands = 5,
+      bh = (L.top - y0) / bands;
+    for (let k = 0; k < bands; k++) {
+      const r0 = 0.56 - 0.14 * (k / bands),
+        r1 = 0.56 - 0.14 * ((k + 1) / bands);
+      const m = new THREE.Mesh(
+        new THREE.CylinderGeometry(r1, r0, bh, 16),
+        k % 2 ? mats.lightRed : mats.tower,
+      );
+      m.position.set(L.at, y0 + bh * (k + 0.5), 0);
+      m.castShadow = true;
+      g.add(m);
+    }
+    const gallery = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.62, 0.5, 0.08, 16),
+      mats.iron,
+    );
+    gallery.position.set(L.at, L.top, 0);
+    const railing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.6, 0.015, 4, 24),
+      mats.iron,
+    );
+    railing.rotation.x = Math.PI / 2;
+    railing.position.set(L.at, L.top + 0.2, 0);
+    const lantern = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.3, 0.3, 0.42, 12),
+      mats.lamp,
+    );
+    lantern.position.set(L.at, L.top + 0.25, 0);
+    const cap = new THREE.Mesh(
+      new THREE.ConeGeometry(0.4, 0.38, 12),
+      mats.lightRed,
+    );
+    cap.position.set(L.at, L.top + 0.65, 0);
+    cap.castShadow = true;
+    g.add(gallery, railing, lantern, cap);
+    // The beam: in the scene's own frame, so lampAngle turns it directly.
+    const t = hole.tiles[st.tile];
+    const drop = L.top + 0.25 - 0.05,
+      reach = L.land,
+      len = Math.hypot(reach, drop);
+    const geo = new THREE.ConeGeometry(0.5, len, 20, 1, true);
+    geo.translate(0, -len / 2, 0);
+    geo.rotateZ(Math.PI / 2);
+    const beam = new THREE.Mesh(geo, mats.beam);
+    beam.rotation.z = -Math.atan2(drop, reach);
+    beam.renderOrder = 6;
+    const pivot = new THREE.Group();
+    pivot.position.set(st.tower.x, t.level * STEP_H + L.top + 0.25, st.tower.z);
+    pivot.add(beam);
+    group.add(pivot);
+    live.lamps.push({ st, pivot });
+  }
+
   // A pirate ship lying across the lane: hull rail to rail with its bow to
   // one side, a gangplank up to the hatch, cannons along both broadsides, a
-  // mast with two sails and the black flag.
-  function shipParts(g, D, W, fx, bx) {
+  // mast with two sails and the black flag — or, on a ship that changes its
+  // flag (exit.flag), a flagstaff with the flag run up and down it.
+  function shipParts(g, D, W, fx, bx, hole, st) {
     const hull = roof(
       [
         [-D / 2, 0.12],
@@ -740,16 +1170,88 @@ export function makeScene(renderer) {
       sail.castShadow = true;
       g.add(sail);
     }
-    const flag = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.55, 0.36),
-      mats.jolly,
+    const fl = st.doors[0].exit.flag;
+    if (!fl) {
+      const flag = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.55, 0.36),
+        mats.jolly,
+      );
+      flag.rotation.y = Math.PI / 2;
+      flag.position.set(0.1, 0.95 + 3.0, 0.38);
+      const skull = new THREE.Mesh(
+        new THREE.CircleGeometry(0.07, 10),
+        mats.trim,
+      );
+      skull.rotation.y = Math.PI / 2;
+      skull.position.set(0.09, 0.95 + 3.02, 0.38);
+      g.add(flag, skull);
+      return;
+    }
+    // A flagstaff on the stern castle, low enough to see from the tee, and
+    // a flag on its halyard: the black (with its skull) or the red,
+    // whichever flagAt says, as high as it says.
+    const sx = -0.3,
+      sz = -W / 2 + 0.45;
+    const staff = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.025, 0.035, 1.4, 8),
+      mats.post,
     );
-    flag.rotation.y = Math.PI / 2;
-    flag.position.set(0.1, 0.95 + 3.0, 0.38);
-    const skull = new THREE.Mesh(new THREE.CircleGeometry(0.07, 10), mats.trim);
-    skull.rotation.y = Math.PI / 2;
-    skull.position.set(0.09, 0.95 + 3.02, 0.38);
-    g.add(flag, skull);
+    staff.position.set(sx, 1.45 + 0.7, sz);
+    staff.castShadow = true;
+    const knob = new THREE.Mesh(
+      new THREE.SphereGeometry(0.05, 8, 6),
+      mats.gold,
+    );
+    knob.position.set(sx, 1.45 + 1.42, sz);
+    g.add(staff, knob);
+    // Each in a group at the staff, so it can stream round it.
+    const make = (mat, skull) => {
+      const o = new THREE.Group();
+      const cloth = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.62, 0.4, 4, 1),
+        mat,
+      );
+      cloth.rotation.y = Math.PI / 2;
+      cloth.position.z = 0.33;
+      cloth.castShadow = true;
+      o.add(cloth);
+      if (skull)
+        for (const s of [-1, 1]) {
+          const sk = new THREE.Mesh(
+            new THREE.CircleGeometry(0.08, 10),
+            mats.trim,
+          );
+          sk.rotation.y = (s * Math.PI) / 2;
+          sk.position.set(s * 0.01, 0.04, 0.33);
+          o.add(sk);
+          // And the crossed bones under it.
+          for (const r of [-0.6, 0.6]) {
+            const bone = box(
+              0.012,
+              0.025,
+              0.22,
+              mats.trim,
+              s * 0.01,
+              -0.09,
+              0.33,
+            );
+            bone.rotation.x = r;
+            bone.castShadow = false;
+            o.add(bone);
+          }
+        }
+      o.position.set(sx, 0, sz);
+      g.add(o);
+      return o;
+    };
+    live.flags.push({
+      f: fl,
+      seed: hole.seed,
+      black: make(mats.jolly, true),
+      red: make(mats.redFlag, false),
+      y0: 1.62,
+      y1: 2.62,
+    });
   }
 
   // Cannon smoke: a few puffs that swell and fade.
@@ -1083,8 +1585,16 @@ export function makeScene(renderer) {
     return m;
   }
 
-  function patch(hole, c, mat, lift) {
-    const m = new THREE.Mesh(new THREE.CircleGeometry(c.r, 32), mat);
+  // A round patch of sand or water, its texture laid in course units
+  // (`scale` to a repeat) so a small pool and a large one show the same
+  // ripples, not one stretched.
+  function patch(hole, c, mat, lift, scale) {
+    const geo = new THREE.CircleGeometry(c.r, 32);
+    const pos = geo.attributes.position,
+      uv = geo.attributes.uv;
+    for (let v = 0; v < pos.count; v++)
+      uv.setXY(v, (c.x + pos.getX(v)) / scale, (pos.getY(v) - c.z) / scale);
+    const m = new THREE.Mesh(geo, mat);
     m.rotation.x = -Math.PI / 2;
     m.position.set(c.x, heightAt(hole, c.x, c.z) + lift, c.z);
     m.receiveShadow = true;
@@ -1299,6 +1809,22 @@ export function makeScene(renderer) {
     }
     for (const { st, hub } of live.sails)
       hub.rotation.x = sailAngle(st.blades, k, DT);
+    for (const fl of live.flags) {
+      const { jolly, h } = flagAt(fl.f, fl.seed, k);
+      const y = fl.y0 + (fl.y1 - fl.y0) * h;
+      fl.black.visible = jolly;
+      fl.red.visible = !jolly;
+      for (const o of [fl.black, fl.red]) {
+        o.position.y = y;
+        o.rotation.y = Math.sin(t * 2.1) * 0.3;
+      }
+    }
+    for (const { st, pivot } of live.lamps)
+      pivot.rotation.y = -lampAngle(st.lamp, k, DT);
+    // The water drifts; a barn's way on glows, just.
+    waterTex.offset.set((t * 0.03) % 1, (t * 0.017) % 1);
+    pondTex.offset.set((t * 0.05) % 1, (t * 0.02) % 1);
+    mats.hint.opacity = 0.12 + 0.05 * Math.sin(t * 1.3);
     if (live.flag) live.flag.rotation.y = Math.sin(t * 2.1) * 0.35;
     mark.material.opacity = 0.35 + 0.2 * Math.sin(t * 3);
   }
@@ -1397,11 +1923,18 @@ export function makeScene(renderer) {
     camera.updateProjectionMatrix();
   }
 
+  // The flagstick in the cup, or taken out (game.js: when the ball lies on
+  // the cup's own square).
+  function showPin(on) {
+    for (const o of live.pin) o.visible = on;
+  }
+
   return {
     scene,
     camera,
     sun,
     build,
+    showPin,
     makeBall,
     removeBall,
     showAim,
@@ -1413,6 +1946,82 @@ export function makeScene(renderer) {
     occlude,
     resize,
   };
+}
+
+// A texture painted on a canvas, to repeat.
+function painted(paint) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  paint(c.getContext("2d"), mulberry32(0x9a17));
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+// Sand: rake lines that wave, and grains light and dark. Everything is
+// drawn so it repeats: the lines' waves fit the width, and a grain near an
+// edge is drawn again across it.
+function sandPaint(g, r) {
+  g.fillStyle = "#e8d29a";
+  g.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 16) {
+    for (const [dy, col] of [
+      [0, "rgba(150,118,62,0.28)"],
+      [3, "rgba(255,246,214,0.35)"],
+    ]) {
+      g.strokeStyle = col;
+      g.lineWidth = 2.5;
+      g.beginPath();
+      for (let x = 0; x <= 256; x += 4)
+        g.lineTo(x, y + dy + 3 * Math.sin((x / 256) * Math.PI * 4));
+      g.stroke();
+    }
+  }
+  for (let i = 0; i < 6000; i++) {
+    const x = r.next() * 256,
+      y = r.next() * 256,
+      s = 1 + r.next() * 1.4;
+    g.fillStyle =
+      r.next() < 0.5 ? "rgba(122,96,52,0.35)" : "rgba(255,250,232,0.5)";
+    for (const ox of [0, -256])
+      for (const oy of [0, -256]) g.fillRect(x + ox, y + oy, s, s);
+  }
+}
+
+// Water: deep and shallow blues, and bright ripple lines across it.
+function waterPaint(g, r) {
+  g.fillStyle = "#3aa6e8";
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 40; i++) {
+    const x = r.next() * 256,
+      y = r.next() * 256,
+      rad = 20 + r.next() * 40;
+    g.fillStyle =
+      r.next() < 0.5 ? "rgba(20,110,190,0.16)" : "rgba(120,200,250,0.16)";
+    for (const ox of [0, -256, 256])
+      for (const oy of [0, -256, 256]) {
+        g.beginPath();
+        g.ellipse(x + ox, y + oy, rad, rad * 0.6, 0, 0, Math.PI * 2);
+        g.fill();
+      }
+  }
+  g.lineCap = "round";
+  for (let i = 0; i < 70; i++) {
+    const x = r.next() * 256,
+      y = r.next() * 256,
+      w = 10 + r.next() * 26,
+      a = (r.next() - 0.5) * 0.5;
+    g.strokeStyle = `rgba(235,248,255,${0.25 + r.next() * 0.35})`;
+    g.lineWidth = 1.2 + r.next() * 1.6;
+    for (const ox of [0, -256, 256])
+      for (const oy of [0, -256, 256]) {
+        g.beginPath();
+        g.ellipse(x + ox, y + oy, w, w * 0.35, a, Math.PI * 1.1, Math.PI * 1.9);
+        g.stroke();
+      }
+  }
 }
 
 function roundRect(g, x, y, w, h, r) {

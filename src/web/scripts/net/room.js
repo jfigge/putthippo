@@ -31,7 +31,8 @@
 // authority: its clock is the room's, and where it says the balls stopped
 // is where they are (lockstep.js).
 
-export const PROTO = 2;
+// 3: the second generator (course.js GEN), whose balls fly and skim.
+export const PROTO = 3;
 
 export function joinRoom({
   url,

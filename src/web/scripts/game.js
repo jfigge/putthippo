@@ -33,17 +33,27 @@
 import * as THREE from "three";
 import {
   BALL_R,
+  CUP_R,
+  CUP_DEPTH,
   DT,
   MAX_STROKES,
   HOLES_DAILY,
   GHOST_COLOR,
   PLAYER_COLORS,
 } from "./constants.js";
-import { makeRound, heightAt, tileAt, blimpAt } from "./course.js";
-import { strike, step, quantise, ballAt, bodyOf } from "./physics.js";
+import { makeRound, heightAt, tileAt, blimpAt, GEN } from "./course.js";
+import { strike, step, quantise, ballAt, bodyOf, penalty } from "./physics.js";
 import { makeScene } from "./scene.js";
 import { holeBox, overheadView } from "./overview.js";
-import { dayNumber, daySeed, dayFromQuery, weekOf, weekSeed } from "./daily.js";
+import {
+  dayNumber,
+  daySeed,
+  dayFromQuery,
+  weekOf,
+  weekSeed,
+  dayGen,
+  weekGen,
+} from "./daily.js";
 import { freshSeed } from "./rng.js";
 import {
   card,
@@ -57,6 +67,7 @@ import {
   square,
   seedCode,
   parseSeedCode,
+  findSeedCode,
   SITE,
 } from "./share.js";
 import {
@@ -309,7 +320,7 @@ export function boot({ createRenderer, w = window }) {
 
   // Behind the title, a hole of today's course to look at.
   function showIdleHole() {
-    const h = makeRound(daySeed(today), 1)[0];
+    const h = makeRound(daySeed(today), 1, 0, dayGen(today))[0];
     G.hole = h;
     view.build(h);
     G.phase = "idle";
@@ -327,6 +338,7 @@ export function boot({ createRenderer, w = window }) {
       holes = HOLES_DAILY,
       t = 0,
       tour = null, // a weekly tour left part way ({holes, cur}; scores.js)
+      gen = GEN, // a free seed's generator: a shared round's may be older
     } = {},
   ) {
     initAudio();
@@ -334,11 +346,13 @@ export function boot({ createRenderer, w = window }) {
     endRound();
     G.mode = mode;
     const s = day ? daySeed(day) : week ? weekSeed(week) : seed >>> 0;
+    const g = day ? dayGen(day) : week ? weekGen(week) : gen;
     G.round = {
       day,
       week,
       seed: day || week ? null : s,
-      holes: makeRound(s, holes, week ? 1 : 0),
+      gen: g,
+      holes: makeRound(s, holes, week ? 1 : 0, g),
     };
     const done = tour?.holes || [];
     G.results = done.length < holes ? done.map((r) => ({ ...r })) : [];
@@ -553,26 +567,23 @@ export function boot({ createRenderer, w = window }) {
   }
 
   function settled(p) {
-    // Off a bridge counts as the water does: a stroke, and back.
-    const f =
-      p.result === "cup"
-        ? "c"
-        : p.result === "water" || p.result === "fell"
-          ? "w"
-          : "r";
+    // Off a bridge, into a chasm or out of bounds counts as the water
+    // does: a stroke, and back.
+    const f = p.result === "cup" ? "c" : penalty(p.result) ? "w" : "r";
     G.shots.push({ ...G.cur, x: p.x, z: p.z, f });
     G.ball = ballAt(p.x, p.z);
     G.putt = null;
     let done = false;
     if (f === "w") {
       G.strokes++;
-      if (p.result === "fell") {
+      const fall = {
+        fell: "Off the bridge!",
+        chasm: "Into the chasm!",
+        out: "Out of bounds!",
+      }[p.result];
+      if (fall) {
         sfx.fell();
-        msg(
-          "Off the bridge!",
-          "one stroke, and back where you putted from",
-          1500,
-        );
+        msg(fall, "one stroke, and back where you putted from", 1500);
       } else {
         sfx.water();
         msg("Splash!", "one stroke, and back where you putted from", 1500);
@@ -748,6 +759,8 @@ export function boot({ createRenderer, w = window }) {
         msg("Back you go!", "that door leads backwards", 1500);
       if (mine && e.hits.includes("aboard"))
         msg("All aboard!", "next stop: the far side", 1600, true);
+      if (mine && e.hits.includes("lamp"))
+        msg("Lights out!", "wherever the lamp was pointing", 1300, true);
       return;
     }
     if (!mine) {
@@ -757,7 +770,7 @@ export function boot({ createRenderer, w = window }) {
     // My ball has come to rest: after my putt, or knocked by another.
     const p = { result: e.result, x: me.x, z: me.z };
     if (e.byShot) {
-      G.strokes = me.strokes - (e.result === "water" || e.result === "fell");
+      G.strokes = me.strokes - penalty(e.result);
       settled(p);
       G.strokes = me.strokes;
       if (me.out === 2) G.strokes = MAX_STROKES;
@@ -766,8 +779,12 @@ export function boot({ createRenderer, w = window }) {
       msg("Knocked in!", "someone else's ball did it for you", 1800, true);
       sfx.cup();
       G.phase = "done";
-    } else if (e.result === "water" || e.result === "fell") {
-      msg("Knocked in the water!", "back where it lay, no stroke", 1500);
+    } else if (penalty(e.result)) {
+      msg(
+        e.result === "water" ? "Knocked in the water!" : "Knocked off!",
+        "back where it lay, no stroke",
+        1500,
+      );
       sfx.water();
     }
     hudUpdate();
@@ -929,6 +946,7 @@ export function boot({ createRenderer, w = window }) {
       day: G.round.day,
       week: G.round.week,
       seed: G.round.seed,
+      gen: G.round.gen,
       name: store.s.name || store.s.initials || "A friend",
       holes,
     };
@@ -1037,9 +1055,15 @@ export function boot({ createRenderer, w = window }) {
   // Today's par and this week's, for the boards' "−3"s: the server keeps
   // strokes only.
   const pars = {
-    daily: sum(makeRound(daySeed(today), HOLES_DAILY).map((h) => h.par)),
+    daily: sum(
+      makeRound(daySeed(today), HOLES_DAILY, 0, dayGen(today)).map(
+        (h) => h.par,
+      ),
+    ),
     weekly: sum(
-      makeRound(weekSeed(thisWeek), WEEKLY_HOLES, 1).map((h) => h.par),
+      makeRound(weekSeed(thisWeek), WEEKLY_HOLES, 1, weekGen(thisWeek)).map(
+        (h) => h.par,
+      ),
     ),
   };
 
@@ -1477,6 +1501,8 @@ export function boot({ createRenderer, w = window }) {
       if (G.putt.hits.includes("cannon")) cannonFired(G.putt, true);
       if (G.putt.hits.includes("aboard"))
         msg("All aboard!", "next stop: the far side", 1600, true);
+      if (G.putt.hits.includes("lamp"))
+        msg("Lights out!", "wherever the lamp was pointing", 1300, true);
       if (G.putt.done) settled(G.putt);
     }
     const gh = G.ghost;
@@ -1521,21 +1547,53 @@ export function boot({ createRenderer, w = window }) {
 
   const spin = new THREE.Quaternion();
   const axis = new THREE.Vector3();
-  function placeBall(mesh, b, p, dt) {
+  function placeBall(mesh, b, p, dt, sunk = false) {
     if (!mesh) return;
+    // Holed: it drops into the cup, carrying on to its far wall, and lies
+    // at the bottom there, where a camera behind it can see it.
+    const u0 = mesh.userData;
+    if (sunk) {
+      const { x: cx, z: cz } = G.hole.cup;
+      const cy = heightAt(G.hole, cx, cz);
+      if (!u0.sunk) {
+        u0.sunk = true;
+        u0.vy = 0;
+        u0.y = Math.min(u0.y ?? cy + BALL_R, cy + BALL_R);
+        const dx = cx - mesh.position.x,
+          dz = cz - mesh.position.z,
+          d = Math.hypot(dx, dz);
+        const reach = CUP_R - BALL_R - 0.01;
+        u0.rx = cx + (d > 1e-3 ? dx / d : 1) * reach;
+        u0.rz = cz + (d > 1e-3 ? dz / d : 0) * reach;
+      }
+      u0.vy += 12 * dt;
+      u0.y = Math.max(cy - CUP_DEPTH + BALL_R, u0.y - u0.vy * dt);
+      const k = Math.min(1, dt * 14);
+      mesh.position.set(
+        mesh.position.x + (u0.rx - mesh.position.x) * k,
+        u0.y,
+        mesh.position.z + (u0.rz - mesh.position.z) * k,
+      );
+      mesh.visible = true;
+      return;
+    }
+    u0.sunk = false;
     // Out of sight inside a windmill, house or barn.
     mesh.visible = !p?.tunnel;
     const x = p ? p.x : b.x,
       z = p ? p.z : b.z;
-    // Aboard the blimp it rides in the gondola, above the felt.
+    // Aboard the blimp it rides in the gondola, above the felt; in the air
+    // it is where the physics has it.
     const y = p?.ride
       ? blimpAt(G.hole.blimp, p.k + p.ticks).y + 0.22
-      : heightAt(G.hole, x, z);
+      : p?.air
+        ? p.y
+        : heightAt(G.hole, x, z);
     // Off a ledge it falls rather than jumps: the picture eases down to
     // the felt (the physics has it there already).
     let to = y + BALL_R;
     const u = mesh.userData;
-    if (u.y !== undefined && to < u.y - 0.05 && !p?.ride) {
+    if (u.y !== undefined && to < u.y - 0.05 && !p?.ride && !p?.air) {
       u.vy = (u.vy || 0) + 22 * dt;
       to = Math.max(to, u.y - u.vy * dt);
     } else u.vy = 0;
@@ -1583,16 +1641,28 @@ export function boot({ createRenderer, w = window }) {
       G.zoom += (1 - G.zoom) * Math.min(1, dt * 1.5);
       if (Math.abs(G.zoom - 1) < 0.002) G.zoom = 1;
     }
-    placeBall(G.mesh, G.ball, G.putt, dt);
+    const cup = G.hole.cup;
+    // The flagstick is out while your ball lies on the cup's square, in
+    // while it lies further off (physics.js pinIn). It is settled only as
+    // you line up a putt, and stays as it was for that putt to the end,
+    // even when the ball drops in.
+    if (G.phase === "aim")
+      view.showPin(tileAt(G.hole, G.ball.x, G.ball.z) !== G.hole.tiles.at(-1));
+    placeBall(
+      G.mesh,
+      G.ball,
+      G.putt,
+      dt,
+      !G.putt && Math.hypot(G.ball.x - cup.x, G.ball.z - cup.z) < 0.02,
+    );
     // Picked up, in a room: off the course, out of everyone's way.
     if (G.mode === "room" && G.out === 2) G.mesh.visible = false;
     if (G.ghost) {
-      placeBall(G.ghost.mesh, G.ghost.ball, G.ghost.putt, dt);
-      if (G.ghost.holed) G.ghost.mesh.visible = false;
+      placeBall(G.ghost.mesh, G.ghost.ball, G.ghost.putt, dt, G.ghost.holed);
     }
     for (const o of G.others.values()) {
-      placeBall(o.mesh, o.ball, o.putt, dt);
-      if (o.mesh && o.out) o.mesh.visible = false;
+      placeBall(o.mesh, o.ball, o.putt, dt, o.out === 1);
+      if (o.mesh && o.out === 2) o.mesh.visible = false;
     }
     if (G.phase === "aim" && !G.paused)
       view.showMark(G.ball.x, ballY(G.ball) - BALL_R, G.ball.z);
@@ -1694,9 +1764,13 @@ export function boot({ createRenderer, w = window }) {
     const c = chase;
     const target = G.putt || G.ball;
     if (!target) return;
+    // In the air the camera follows the flight, but no lower than the felt
+    // it flew from, so it doesn't dive into a chasm after the ball.
     const ty = target.ride
       ? blimpAt(G.hole.blimp, target.k + target.ticks).y
-      : heightAt(G.hole, target.x, target.z);
+      : target.air
+        ? Math.max(target.y, heightAt(G.hole, target.from.x, target.from.z))
+        : heightAt(G.hole, target.x, target.z);
     if (G.overhead) {
       const ov = overview();
       look.fromArray(ov.look);
@@ -1906,6 +1980,7 @@ export function boot({ createRenderer, w = window }) {
       day: challenge.day,
       seed: challenge.seed,
       week: challenge.week,
+      gen: challenge.gen || 1,
       holes: challenge.holes.length,
     });
   });
@@ -1915,11 +1990,33 @@ export function boot({ createRenderer, w = window }) {
     b.addEventListener("click", () => {
       for (const o of $("fHoles").children) o.classList.toggle("on", o === b);
     });
+  // A code pasted in arrives as itself, whatever came with it (a card's
+  // line, a table's backticks); the box's eight characters would cut
+  // those short.
+  $("fCode").addEventListener("paste", (e) => {
+    const text = e.clipboardData?.getData("text") ?? "";
+    const seed = findSeedCode(text);
+    e.preventDefault();
+    $("fCode").value =
+      seed === null ? text.trim().slice(0, 8).toUpperCase() : seedCode(seed);
+    $("fCode").classList.toggle("bad", seed === null);
+  });
+  $("fCode").addEventListener("input", () =>
+    $("fCode").classList.remove("bad"),
+  );
   click("fGo", () => {
     const holes = Number($("fHoles").querySelector(".on")?.dataset.holes) || 9;
-    const seed = parseSeedCode($("fCode").value) ?? freshSeed();
+    const text = $("fCode").value.trim();
+    const code = parseSeedCode(text);
+    // A code that isn't one is said so, not quietly swapped for a new course.
+    if (text && code === null) {
+      $("fCode").classList.add("bad");
+      $("fCode").focus();
+      return;
+    }
     $("fCode").value = "";
-    startRound("free", { seed, holes });
+    $("fCode").classList.remove("bad");
+    startRound("free", { seed: code ?? freshSeed(), holes });
   });
   click("bOnline", () => {
     showOnly(null);
@@ -1986,6 +2083,7 @@ export function boot({ createRenderer, w = window }) {
       day: r.day,
       seed: r.seed,
       week: r.week,
+      gen: r.gen,
       holes: r.holes.length,
     });
   });

@@ -101,13 +101,25 @@ export const sfx = {
     noise(0.03, { vol: 0.18, freq: 3200, q: 3 });
   },
   bumper: () => tone(520, 0.22, { type: "sine", vol: 0.3, slide: 1.9 }),
+  // Off the flagstick: a thin metal ting.
+  pin: () => {
+    tone(1850, 0.18, { type: "sine", vol: 0.14, slide: 0.98 });
+    tone(2770, 0.1, { type: "sine", vol: 0.06, slide: 0.98 });
+  },
   spinner: () => noise(0.09, { vol: 0.25, freq: 700, q: 3 }),
   cup: () => {
     tone(330, 0.07, { type: "triangle", vol: 0.35 });
     tone(250, 0.08, { type: "triangle", vol: 0.3, delay: 0.08 });
     tone(190, 0.12, { type: "triangle", vol: 0.25, delay: 0.17 });
   },
-  water: () => noise(0.5, { vol: 0.35, freq: 1800, q: 0.7, sweep: 0.25 }),
+  // Into the water: a plop, not a splash. A drop's bubble rings up in pitch
+  // as it closes, so a sine swept quickly upward, a smaller bubble after it,
+  // and only a breath of noise for the water.
+  water: () => {
+    tone(240, 0.13, { type: "sine", vol: 0.5, slide: 3.4 });
+    tone(520, 0.08, { type: "sine", vol: 0.16, slide: 2.4, delay: 0.12 });
+    noise(0.07, { vol: 0.05, freq: 700, q: 1.2, sweep: 0.6 });
+  },
   cheer: (notes = [523, 659, 784, 1047]) =>
     notes.forEach((f, i) =>
       tone(f, 0.18, { type: "square", vol: 0.1, delay: 0.3 + i * 0.1 }),
@@ -134,6 +146,19 @@ export const sfx = {
   drop: () => tone(520, 0.18, { type: "triangle", vol: 0.25, slide: 0.6 }),
   flap: () => tone(240, 0.08, { type: "square", vol: 0.1 }),
   sail: () => tone(260, 0.06, { type: "square", vol: 0.1 }),
+  // Off a jump's lip: a rising whoosh.
+  jump: () => noise(0.3, { vol: 0.16, freq: 600, q: 1.2, sweep: 2.2 }),
+  // Coming down on the felt: a soft thud.
+  land: () => tone(150, 0.09, { type: "triangle", vol: 0.28, slide: 0.6 }),
+  // Off a roller's crest: barely a breath, as it may happen at every one.
+  hop: () => noise(0.1, { vol: 0.05, freq: 900, q: 1, sweep: 1.6 }),
+  // Skimming onto water: a quick, bright splash.
+  skim: () => noise(0.16, { vol: 0.22, freq: 2600, q: 1.2, sweep: 0.5 }),
+  // Out of the lighthouse's lamp: a bell and a whoosh.
+  lamp: () => {
+    tone(988, 0.4, { type: "sine", vol: 0.2 });
+    noise(0.4, { vol: 0.12, freq: 900, q: 1, sweep: 1.8, delay: 0.05 });
+  },
   fell: () => {
     tone(700, 0.35, { type: "sine", vol: 0.25, slide: 0.3 });
     noise(0.12, { vol: 0.2, freq: 500, q: 1, delay: 0.35 });

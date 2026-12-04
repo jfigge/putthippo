@@ -54,6 +54,17 @@ export function mulberry32(seed) {
   };
 }
 
+// An integer hash of a seed and a tick, for "random" that replays: which
+// flag a pirate ship flies, turn by turn. Integer arithmetic, so every engine
+// agrees.
+export function mix(seed, k) {
+  let h = Math.imul((seed ^ Math.imul(k, 0x9e3779b1)) >>> 0, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+
 // A random seed for Free play, from crypto where there is one, so Math.random
 // stays untouched (and the tests' stubs of it never shift a course).
 export function freshSeed(c = globalThis.crypto) {

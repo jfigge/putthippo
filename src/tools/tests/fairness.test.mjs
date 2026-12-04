@@ -39,3 +39,8 @@ test("the bot finishes every hole of the first daily courses", () => {
   const { stuck } = survey(1, 2);
   assert.deepEqual(stuck, []);
 });
+
+test("and of the second generator's, with its jumps and lighthouses", () => {
+  const { stuck } = survey(19, 20, { gen: 2 });
+  assert.deepEqual(stuck, []);
+});

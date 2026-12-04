@@ -23,6 +23,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   blimpAt,
+  gapAt,
+  flagAt,
+  FLAG,
   DOOR_W,
   offBridge,
   makeHole,
@@ -32,10 +35,20 @@ import {
   heightAt,
   slopeAt,
   LANE_HALF,
+  SAILS,
 } from "../course.js";
-import { daySeed, dayNumber, dayFromQuery } from "../daily.js";
+import {
+  daySeed,
+  dayNumber,
+  dayFromQuery,
+  dayGen,
+  weekGen,
+  weekDays,
+  GEN2_DAY,
+  GEN2_WEEK,
+} from "../daily.js";
 import { hash, mulberry32 } from "../rng.js";
-import { TILE, BALL_R } from "../constants.js";
+import { TILE, BALL_R, STEP_H } from "../constants.js";
 
 test("the generator is pure: the same seed, the same hole", () => {
   const a = JSON.stringify(makeRound(daySeed(3), 9), drop);
@@ -74,67 +87,78 @@ test("rng: integer arithmetic, so every engine agrees", () => {
 });
 
 test("every hole is a lane: tee in the first tile, cup in the last, rails closed", () => {
-  for (let day = 1; day <= 40; day++)
-    for (const h of makeRound(daySeed(day), 9)) {
-      assert.ok(h.tiles.length >= 7 && h.tiles.length <= 13, "length");
-      assert.equal(tileAt(h, h.tee.x, h.tee.z), h.tiles[0]);
-      assert.equal(tileAt(h, h.cup.x, h.cup.z), h.tiles.at(-1));
-      assert.ok(h.par >= 2 && h.par <= 5);
-      // Consecutive tiles touch; no tile is beside a non-consecutive one.
-      h.tiles.forEach((t, i) => {
-        h.tiles.forEach((u, j) => {
-          const d = Math.abs(t.gx - u.gx) + Math.abs(t.gz - u.gz);
-          if (Math.abs(i - j) === 1) assert.equal(d, 1);
-          else if (i !== j)
-            assert.ok(d > 1, `day ${day}: tiles ${i} and ${j} side by side`);
+  for (const gen of [1, 2])
+    for (let day = 1; day <= 40; day++)
+      for (const h of makeRound(daySeed(day), 9, 0, gen)) {
+        assert.ok(h.tiles.length >= 7 && h.tiles.length <= 13, "length");
+        assert.equal(tileAt(h, h.tee.x, h.tee.z), h.tiles[0]);
+        assert.equal(tileAt(h, h.cup.x, h.cup.z), h.tiles.at(-1));
+        assert.ok(h.par >= 2 && h.par <= 5);
+        // Consecutive tiles touch; no tile is beside a non-consecutive one.
+        h.tiles.forEach((t, i) => {
+          h.tiles.forEach((u, j) => {
+            const d = Math.abs(t.gx - u.gx) + Math.abs(t.gz - u.gz);
+            if (Math.abs(i - j) === 1) assert.equal(d, 1);
+            else if (i !== j)
+              assert.ok(d > 1, `day ${day}: tiles ${i} and ${j} side by side`);
+          });
         });
-      });
-      // Four edges a tile, less the ones the lane passes through; a bridge
-      // tile's two side rails stop at its gap, a piece on each platform.
-      const open = (h.tiles.length - 1) * 2;
-      const bridges = h.tiles.filter((t) => t.bridge).length;
-      const rails = h.walls.filter(
-        (w) => !w.deck && !w.part && !w.mouth,
-      ).length;
-      const mouth = h.walls.filter((w) => w.mouth).length;
-      assert.equal(
-        mouth,
-        h.blimp ? 2 : 0,
-        "the blimp ramp's mouth splits one rail in two",
-      );
-      assert.equal(
-        rails,
-        h.tiles.length * 4 - open - bridges * 2 - (h.blimp ? 1 : 0),
-      );
-      assert.equal(h.walls.filter((w) => w.part).length, bridges * 4);
-      // Obstacles stand on the lane, inside its rails.
-      for (const o of [
-        ...h.bumpers,
-        ...h.sands,
-        ...h.waters,
-        ...h.spinners,
-        ...h.gates,
-      ]) {
-        const t = tileAt(h, o.x, o.z);
-        assert.ok(t, "on the lane");
-        assert.ok(!t.ramp && !t.bridge, "never on a ramp or a bridge");
-        assert.ok(
-          Math.abs(o.x - t.cx) <= LANE_HALF &&
-            Math.abs(o.z - t.cz) <= LANE_HALF,
+        // Four edges a tile, less the ones the lane passes through; a bridge
+        // tile's two side rails stop at its gap, a piece on each platform; a
+        // jump's stop at its lip, in two pieces (the flat, the kicker).
+        const open = (h.tiles.length - 1) * 2;
+        const bridges = h.tiles.filter((t) => t.bridge).length;
+        const jumps = h.tiles.filter((t) => t.jump).length;
+        const rails = h.walls.filter(
+          (w) => !w.deck && !w.part && !w.mouth,
+        ).length;
+        const mouth = h.walls.filter((w) => w.mouth).length;
+        assert.equal(
+          mouth,
+          h.blimp ? 2 : 0,
+          "the blimp ramp's mouth splits one rail in two",
         );
+        assert.equal(
+          rails,
+          h.tiles.length * 4 -
+            open -
+            bridges * 2 -
+            (h.blimp ? 1 : 0) +
+            jumps * 2,
+        );
+        assert.equal(h.walls.filter((w) => w.edge).length, jumps * 4);
+        assert.equal(h.walls.filter((w) => w.part).length, bridges * 4);
+        // Obstacles stand on the lane, inside its rails.
+        for (const o of [
+          ...h.bumpers,
+          ...h.sands,
+          ...h.waters,
+          ...h.spinners,
+          ...h.gates,
+        ]) {
+          const t = tileAt(h, o.x, o.z);
+          assert.ok(t, "on the lane");
+          assert.ok(
+            !t.ramp && !t.bridge && !t.jump,
+            "never on a ramp, a bridge or a jump",
+          );
+          assert.ok(
+            Math.abs(o.x - t.cx) <= LANE_HALF &&
+              Math.abs(o.z - t.cz) <= LANE_HALF,
+          );
+        }
+        // Water leaves room to pass.
+        for (const wv of h.waters) {
+          const t = tileAt(h, wv.x, wv.z);
+          const side = Math.abs(
+            (wv.x - t.cx) * t.inDir[1] - (wv.z - t.cz) * t.inDir[0],
+          );
+          assert.ok(
+            LANE_HALF - (side + wv.r) > BALL_R * 2 ||
+              side - wv.r + LANE_HALF > BALL_R * 4,
+          );
+        }
       }
-      // Water leaves room to pass.
-      for (const wv of h.waters) {
-        const t = tileAt(h, wv.x, wv.z);
-        const side = Math.abs(
-          (wv.x - t.cx) * t.inDir[1] - (wv.z - t.cz) * t.inDir[0],
-        );
-        assert.ok(
-          LANE_HALF - (side + wv.r) > BALL_R * 2 ||
-            side - wv.r + LANE_HALF > BALL_R * 4,
-        );
-      }
-    }
 });
 
 test("structures: cup-sized doors, each to one exit, at least one onwards", () => {
@@ -345,4 +369,260 @@ test("the weekly tour is harder: longer holes, more in the way", () => {
   }
   assert.ok(weekly > daily, `${weekly} tiles against ${daily}`);
   assert.ok(tourHazards > hazards, `${tourHazards} hazards against ${hazards}`);
+});
+
+// ── The second generator ─────────────────────────────────────────────────────
+
+test("a day keeps the generator it was first laid out by", () => {
+  const same = (a, b) => JSON.stringify(a, drop) === JSON.stringify(b, drop);
+  for (let day = 1; day < GEN2_DAY; day++) {
+    assert.equal(dayGen(day), 1, `day ${day}`);
+    assert.ok(
+      same(makeRound(daySeed(day), 9), makeRound(daySeed(day), 9, 0, 1)),
+    );
+  }
+  assert.equal(dayGen(GEN2_DAY), 2);
+  assert.equal(weekGen(GEN2_WEEK - 1), 1);
+  assert.equal(weekGen(GEN2_WEEK), 2);
+  // Both start on the same Monday.
+  assert.equal(weekDays(GEN2_WEEK)[0], GEN2_DAY);
+  // The new generator moves days already played, which is why it waits.
+  assert.ok(
+    !same(makeRound(daySeed(1), 9, 0, 1), makeRound(daySeed(1), 9, 0, 2)),
+  );
+});
+
+test("jumps: a kicker to a lip, a chasm to the tile's edge, a corner beyond", () => {
+  let n = 0;
+  const gaps = [];
+  for (let day = 1; day <= 60; day++)
+    for (const h of makeRound(daySeed(day), 9, 0, 2)) {
+      const i = h.tiles.findIndex((t) => t.jump);
+      if (i < 0) continue;
+      n++;
+      assert.equal(h.tiles.filter((t) => t.jump).length, 1, "one a hole");
+      const t = h.tiles[i],
+        j = t.jump,
+        next = h.tiles[i + 1];
+      assert.ok(i > 0 && i < h.tiles.length - 1);
+      assert.ok(
+        i + 1 === h.tiles.length - 1 || !same(next.inDir, next.outDir),
+        "a corner, or the cup's tile: a far rail to fly",
+      );
+      assert.ok(!next.ramp && next.level === t.level, "landing on the level");
+      const gap = TILE / 2 - j.lip;
+      gaps.push(gap);
+      assert.ok(gap >= 1.3 && gap <= 2.4, `gap ${gap}`);
+      assert.ok(j.lip - j.len >= -TILE / 2 + 0.6, "a run-up before the kicker");
+      const P = (a) => [t.cx + j.dir[0] * a, t.cz + j.dir[1] * a];
+      assert.equal(heightAt(h, ...P(j.lip - j.len - 0.2)), t.level * 0.9);
+      assert.ok(
+        Math.abs(heightAt(h, ...P(j.lip - 1e-6)) - (t.level * 0.9 + j.rise)) <
+          1e-4,
+      );
+      assert.ok(!gapAt(h, ...P(j.lip - 0.01)) && gapAt(h, ...P(j.lip + 0.01)));
+      const [sx, sz] = slopeAt(h, ...P(j.lip - j.len / 2));
+      assert.ok(
+        sx * j.dir[0] + sz * j.dir[1] < 0,
+        "the kicker pulls back down",
+      );
+      // Nothing waits where it lands.
+      for (const o of [
+        ...h.bumpers,
+        ...h.sands,
+        ...h.waters,
+        ...h.spinners,
+        ...h.gates,
+      ])
+        assert.notEqual(tileAt(h, o.x, o.z), next);
+    }
+  assert.ok(n > 40 && n < 160, `${n} jumps in 540 holes`);
+  assert.ok(Math.max(...gaps) - Math.min(...gaps) > 0.6, "gaps vary");
+});
+
+test("lighthouses: a door in the base, a wall across the lane, a lamp that turns", () => {
+  let n = 0;
+  for (let day = 1; day <= 60; day++)
+    for (const h of makeRound(daySeed(day), 9, 0, 2))
+      for (const st of h.structures.filter((s) => s.kind === "lighthouse")) {
+        n++;
+        assert.ok(st.tile < h.tiles.length - 1, "somewhere to land beyond");
+        assert.equal(st.doors.length, 1);
+        assert.equal(st.doors[0].exit.kind, "lamp");
+        assert.ok(Math.abs(st.lamp.w) >= 0.5 && Math.abs(st.lamp.w) <= 0.8);
+        const faces = h.faces.filter((f) => f.tile === st.tile);
+        // The wall reaches rail to rail: nothing gets by on the felt.
+        const across = faces.map((f) =>
+          [f.ax, f.bx].map(
+            (x, k) =>
+              (x - st.x) * st.cross[0] + ([f.az, f.bz][k] - st.z) * st.cross[1],
+          ),
+        );
+        const reach = across.flat();
+        assert.ok(
+          Math.min(...reach) <= -TILE / 2 + 1e-9 &&
+            Math.max(...reach) >= TILE / 2 - 1e-9,
+        );
+        assert.ok(
+          faces.every((f) => f.h > 0),
+          "every face says how high it stands",
+        );
+      }
+  assert.ok(n > 10, `${n} lighthouses`);
+});
+
+test("water varies in size, and the way past is always wider than it", () => {
+  const sizes = [];
+  for (let day = 1; day <= 40; day++)
+    for (const h of makeRound(daySeed(day), 9, 0, 2))
+      for (const wv of h.waters) {
+        sizes.push(wv.r);
+        assert.ok(wv.skim > 0, "fast enough, a ball skims it");
+        const t = tileAt(h, wv.x, wv.z);
+        const side = Math.abs(
+          (wv.x - t.cx) * t.inDir[1] - (wv.z - t.cz) * t.inDir[0],
+        );
+        assert.ok(side + wv.r <= LANE_HALF, "inside the rails");
+        assert.ok(side - wv.r + LANE_HALF > wv.r * 2, "more lane than water");
+      }
+  assert.ok(
+    Math.min(...sizes) < 0.55 && Math.max(...sizes) > 0.8,
+    "sizes vary",
+  );
+});
+
+test("a ship's flag goes up and down, and is black about three times in five", () => {
+  const { h, st } = (() => {
+    for (let day = 1; day <= 60; day++)
+      for (const h of makeRound(daySeed(day), 9, 0, 2))
+        for (const st of h.structures) if (st.kind === "ship") return { h, st };
+  })();
+  const f = st.doors[0].exit.flag;
+  assert.ok(f, "the second generator's ships fly one");
+  let black = 0,
+    hoists = 0,
+    seen = new Set();
+  const P = FLAG.up + f.fly + FLAG.down + FLAG.low;
+  for (let n = 0; n < 400; n++) {
+    const k = n * P + FLAG.up + 5 - f.phase + 100000 * P;
+    const at = flagAt(f, h.seed, k);
+    assert.equal(at.h, 1, "flying");
+    seen.add(at.jolly);
+    black += at.jolly;
+    hoists++;
+  }
+  assert.ok(black / hoists > 0.5 && black / hoists < 0.7, `${black}/${hoists}`);
+  assert.equal(seen.size, 2);
+  assert.equal(flagAt(f, h.seed, P - f.phase + 1).h > 0, true);
+  assert.equal(flagAt(f, h.seed, 2 * P - f.phase - 1).h, 0, "at the foot");
+});
+
+test("spinners: the second generator's are 60% to the whole of the first's", () => {
+  const halves = [];
+  for (let day = 1; day <= 40; day++) {
+    for (const h of makeRound(daySeed(day), 9, 0, 1))
+      for (const s of h.spinners) assert.equal(s.half, 1.55);
+    for (const h of makeRound(daySeed(day), 9, 0, 2))
+      for (const s of h.spinners) halves.push(s.half);
+  }
+  assert.ok(halves.every((v) => v >= 1.55 * 0.6 && v <= 1.55));
+  assert.ok(Math.min(...halves) < 1.0 && Math.max(...halves) > 1.45);
+});
+
+test("rollers and moguls: the second generator's, rarer than the rest, level with the flat at their edges", () => {
+  let rollers = 0,
+    moguls = 0,
+    spinners = 0;
+  for (let day = 1; day <= 60; day++) {
+    for (const h of makeRound(daySeed(day), 9, 0, 1))
+      assert.ok(!h.tiles.some((t) => t.rollers || t.moguls), "not before");
+    for (const h of makeRound(daySeed(day), 9, 0, 2)) {
+      spinners += h.spinners.length;
+      for (const t of h.tiles) {
+        const flat = t.level * STEP_H;
+        // The felt's slope agrees with its height, and the bumps rise from
+        // the flat, never below it.
+        const check = (x, z, top) => {
+          if (tileAt(h, x, z) !== t) return;
+          const y = heightAt(h, x, z);
+          assert.ok(y >= flat - 1e-9 && y <= flat + top + 1e-9);
+          const e = 1e-4;
+          const [sx, sz] = slopeAt(h, x, z);
+          const gx = (heightAt(h, x + e, z) - heightAt(h, x - e, z)) / (2 * e),
+            gz = (heightAt(h, x, z + e) - heightAt(h, x, z - e)) / (2 * e);
+          assert.ok(Math.abs(sx + gx) < 1e-3 && Math.abs(sz + gz) < 1e-3);
+        };
+        if (t.rollers) {
+          rollers++;
+          const ro = t.rollers;
+          for (let a = -1.9; a <= 1.9; a += 0.05)
+            for (const c of [-1.5, 0, 1.5])
+              check(
+                t.cx + ro.dir[0] * a + ro.dir[1] * c,
+                t.cz + ro.dir[1] * a - ro.dir[0] * c,
+                ro.amp,
+              );
+          // Each end of the band is on the flat, and flat.
+          for (const a of [-ro.len / 2, ro.len / 2]) {
+            const x = t.cx + ro.dir[0] * a,
+              z = t.cz + ro.dir[1] * a;
+            assert.ok(Math.abs(heightAt(h, x, z) - flat) < 1e-9);
+            assert.ok(Math.hypot(...slopeAt(h, x, z)) < 1e-9);
+          }
+        }
+        if (t.moguls) {
+          moguls++;
+          const m = t.moguls;
+          // On the tile, clear of the rails.
+          assert.equal(tileAt(h, m.x, m.z), t);
+          const off = Math.abs(
+            (m.x - t.cx) * t.inDir[1] - (m.z - t.cz) * t.inDir[0],
+          );
+          assert.ok(off + m.r <= LANE_HALF);
+          const along = Math.abs(
+            (m.x - t.cx) * t.inDir[0] + (m.z - t.cz) * t.inDir[1],
+          );
+          assert.ok(along + m.r <= TILE / 2);
+          // Half as big again as a sand trap (1.1).
+          assert.ok(Math.abs(m.r - 1.65) < 1e-9);
+          for (let x = -1.8; x <= 1.8; x += 0.07)
+            for (let z = -1.8; z <= 1.8; z += 0.07)
+              check(m.x + x, m.z + z, m.amp);
+          // Round its edge, on the flat and flat.
+          for (let th = 0; th < 6.28; th += 0.2) {
+            const x = m.x + Math.cos(th) * m.r,
+              z = m.z + Math.sin(th) * m.r;
+            assert.ok(Math.abs(heightAt(h, x, z) - flat) < 1e-9);
+            assert.ok(Math.hypot(...slopeAt(h, x, z)) < 1e-9);
+          }
+        }
+      }
+    }
+  }
+  assert.ok(rollers > 5 && moguls > 5, "there are some");
+  assert.ok(rollers < spinners && moguls < spinners, "and fewer than spinners");
+});
+
+test("the second generator's flagstick is solid; the first's isn't", () => {
+  for (const h of makeRound(daySeed(3), 9, 0, 1))
+    assert.equal(h.pin, undefined);
+  for (const h of makeRound(daySeed(3), 9, 0, 2)) assert.equal(h.pin, true);
+});
+
+test("windmill sails: 55% gaps at the tips, and too low to roll under", () => {
+  const q = (2 * Math.PI * SAILS.to) / 4;
+  assert.ok(Math.abs(SAILS.outer / q - 0.45) < 1e-9);
+  assert.ok(SAILS.hub - SAILS.to < 2 * BALL_R);
+});
+
+test("gates: the second generator's are 70% to the whole of the first's", () => {
+  const halves = [];
+  for (let day = 1; day <= 40; day++) {
+    for (const h of makeRound(daySeed(day), 9, 0, 1))
+      for (const g of h.gates) assert.equal(g.half, 0.9);
+    for (const h of makeRound(daySeed(day), 9, 0, 2))
+      for (const g of h.gates) halves.push(g.half);
+  }
+  assert.ok(halves.every((v) => v >= 0.9 * 0.7 && v <= 0.9));
+  assert.ok(Math.min(...halves) < 0.7 && Math.max(...halves) > 0.85);
 });

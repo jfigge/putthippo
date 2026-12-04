@@ -21,10 +21,36 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { strike, step, simulate, quantise, ballAt } from "../physics.js";
-import { makeRound, tileAt, STRUCT_BACK, STRUCT_FRONT } from "../course.js";
+import {
+  strike,
+  step,
+  simulate,
+  quantise,
+  ballAt,
+  penalty,
+} from "../physics.js";
+import {
+  makeRound,
+  tileAt,
+  heightAt,
+  flagAt,
+  lampAngle,
+  LIGHTHOUSE,
+  STRUCT_BACK,
+  STRUCT_FRONT,
+} from "../course.js";
 import { daySeed } from "../daily.js";
-import { CUP_R, TILE, WALL_R, MAX_STROKES } from "../constants.js";
+import {
+  CUP_R,
+  BALL_R,
+  MAX_TICKS,
+  TILE,
+  WALL_R,
+  MAX_STROKES,
+  DT,
+  WATER_SKIM,
+  STEP_H,
+} from "../constants.js";
 
 // A straight lane of n tiles running north from (0, 0), no obstacles, the
 // cup on the last tile. Built the way course.js builds one.
@@ -172,6 +198,43 @@ test("moving parts make the tick matter", () => {
       differs = r1.x !== r2.x || r1.z !== r2.z;
     }
   assert.ok(differs);
+});
+
+test("a ball stopped where a spinner sweeps stays in play until it's knocked clear", () => {
+  const s = {
+    x: 0,
+    z: -6,
+    half: 1.55,
+    r: 0.07,
+    w: 1.2,
+    phase: 0,
+  };
+  const h = lane(4, {
+    spinners: [s],
+    bumpers: [{ x: 0, z: -6, r: 0.16, hub: true }],
+  });
+  const reach = s.half + s.r + BALL_R;
+  for (const [x, z] of [
+    [0.8, -6.3],
+    [-1.2, -5.6],
+    [0.3, -7.1],
+  ]) {
+    // Struck with nothing: still, where the blade will come round.
+    const p = strike(h, ballAt(x, z), { a: 0, p: 0 }, 0);
+    let moved = false;
+    while (!p.done) {
+      step(p);
+      if (p.x !== x || p.z !== z) moved = true;
+    }
+    assert.ok(moved, "the blade found it");
+    assert.equal(p.result, "rest");
+    assert.ok(Math.hypot(p.x - s.x, p.z - s.z) >= reach - 0.01, "out of reach");
+    assert.ok(p.ticks < MAX_TICKS, "and it settled");
+  }
+  // Out of reach, a still ball is at rest at once.
+  const far = strike(h, ballAt(0, -3.5), { a: 0, p: 0 }, 0);
+  step(far);
+  assert.equal(far.result, "rest");
 });
 
 // The first structure (of a kind, if asked) in the first few weeks.
@@ -469,3 +532,268 @@ test(
     assert.ok(CUP_R > 0 && holes === 63);
   },
 );
+
+// ── The second generator: in the air, and over water ─────────────────────────
+
+function findGen2(pred) {
+  for (let day = 1; day <= 60; day++)
+    for (const h of makeRound(daySeed(day), 9, 0, 2)) {
+      const got = pred(h);
+      if (got) return { h, ...got };
+    }
+  throw new Error("none found");
+}
+
+test("a jump: too soft rolls back, too short falls in, too hard flies the far rail", () => {
+  const { h, i } = findGen2((h) => {
+    const i = h.tiles.findIndex((t) => t.jump);
+    return i >= 0 && { i };
+  });
+  const t = h.tiles[i],
+    j = t.jump;
+  const from = ballAt(t.cx - j.dir[0] * 1.9, t.cz - j.dir[1] * 1.9);
+  const head = Math.atan2(j.dir[1], j.dir[0]);
+  const ends = new Set();
+  let flew = false;
+  for (let pw = 0.1; pw <= 1.0001; pw += 0.05) {
+    const p = strike(h, from, quantise(head, pw), 0);
+    while (!p.done) {
+      step(p);
+      if (p.air) flew = true;
+    }
+    const u = tileAt(h, p.x, p.z);
+    ends.add(p.result === "rest" ? h.tiles.indexOf(u) - i : p.result);
+    if (penalty(p.result)) assert.deepEqual([p.x, p.z], [from.x, from.z]);
+  }
+  assert.ok(flew, "off the lip, into the air");
+  assert.ok(ends.has(0) || ends.has(-1), "too soft: back down the kicker");
+  assert.ok(ends.has("chasm"), "too short: into the chasm");
+  assert.ok(ends.has(1), "just right: over, and on");
+  assert.ok(ends.has("out"), "too hard: over the far rail");
+});
+
+test("in the air a ball clears what is lower than it, and rails stop the rest", () => {
+  const h = lane(4);
+  const p = strike(h, ballAt(0, -4), quantise(0, 0.3), 0);
+  p.air = true;
+  p.y = 3; // well above a rail
+  p.vy = 0;
+  while (!p.done) step(p);
+  assert.equal(p.result, "out", "over the rail, and out of bounds");
+  const q = strike(h, ballAt(0, -4), quantise(0, 0.3), 0);
+  q.air = true;
+  q.y = 0.05; // below a rail's top
+  q.vy = 0;
+  while (!q.done) step(q);
+  assert.equal(q.result, "rest");
+  assert.ok(Math.abs(q.x) < TILE / 2, "kept in");
+});
+
+test("the lighthouse: in at the door, out of the lamp the way it pointed then", () => {
+  const { h, st } = findGen2((h) => {
+    const st = h.structures.find((s) => s.kind === "lighthouse");
+    return st && { st };
+  });
+  const a = st.front - 1.2;
+  const from = ballAt(st.x + st.dir[0] * a, st.z + st.dir[1] * a);
+  const head = Math.atan2(st.dir[1], st.dir[0]);
+  const ends = new Set();
+  for (let k = 0; k < 1200; k += 25) {
+    const p = strike(h, from, quantise(head, 0.2), k);
+    let lit = false,
+      entered = null;
+    while (!p.done) {
+      step(p);
+      if (p.tunnel && entered === null) entered = p.tunnel.k;
+      if (p.hits.includes("lamp")) {
+        lit = true;
+        // Where the lamp pointed as the ball went in, not as it came out.
+        const th = lampAngle(st.lamp, entered, DT);
+        const dx = p.x - st.tower.x,
+          dz = p.z - st.tower.z;
+        assert.ok(
+          Math.abs(
+            Math.atan2(
+              Math.sin(Math.atan2(dz, dx) - th),
+              Math.cos(Math.atan2(dz, dx) - th),
+            ),
+          ) < 1e-6,
+        );
+        const floor = h.tiles[st.tile].level * STEP_H;
+        assert.ok(p.air && p.y - floor > LIGHTHOUSE.top - 0.01, "from the top");
+      }
+    }
+    assert.ok(lit, `struck at ${k}: through the door and up`);
+    const u = tileAt(h, p.x, p.z);
+    const past =
+      u &&
+      (h.tiles.indexOf(u) > st.tile ||
+        (u === h.tiles[st.tile] &&
+          (p.x - st.x) * st.dir[0] + (p.z - st.z) * st.dir[1] > 0.3));
+    ends.add(p.result === "rest" ? (past ? "over" : "back") : p.result);
+  }
+  assert.ok(ends.has("over"), "over the wall, with the lamp pointing on");
+  assert.ok(ends.has("out"), "off the course, with it pointing away");
+});
+
+test("the ship's flag: black fires onwards, red back at you", () => {
+  const { h, st } = findGen2((h) => {
+    const st = h.structures.find((s) => s.kind === "ship");
+    return st && { st };
+  });
+  const exit = st.doors[0].exit;
+  const a = STRUCT_FRONT - 1.6;
+  const ball = ballAt(st.x + st.dir[0] * a, st.z + st.dir[1] * a);
+  const head = Math.atan2(st.dir[1], st.dir[0]);
+  const sides = new Set();
+  for (let k = 0; k < 3000; k += 61) {
+    const p = strike(h, ball, quantise(head, 0.55), k);
+    let entered = null,
+      gun = null;
+    while (!p.done) {
+      step(p);
+      if (p.tunnel && entered === null) entered = p.tunnel.k;
+      if (p.cannon && !gun) gun = p.cannon.gun;
+    }
+    assert.ok(gun, "fired");
+    const flag = flagAt(exit.flag, h.seed, entered);
+    assert.equal(gun.side, flag.jolly ? 1 : -1);
+    sides.add(gun.side);
+  }
+  assert.equal(sides.size, 2, "both flags flown");
+});
+
+test("water: a firm putt skims across it, a soft one sinks", () => {
+  const pool = { x: 0, z: -3, r: 0.85, skim: WATER_SKIM };
+  const fast = simulate(
+    lane(8, { waters: [pool] }),
+    ballAt(0, 1),
+    quantise(NORTH, 0.7),
+    0,
+  );
+  assert.equal(fast.result, "rest");
+  assert.ok(fast.z < pool.z - pool.r, "beyond the water");
+  const slow = simulate(
+    lane(5, { waters: [pool] }),
+    ballAt(0, 1),
+    quantise(NORTH, 0.3),
+    0,
+  );
+  assert.equal(slow.result, "water");
+  // The first generator's water takes any ball.
+  const old = simulate(
+    lane(5, { waters: [{ x: 0, z: -3, r: 0.85 }] }),
+    ballAt(0, 1),
+    quantise(NORTH, 0.7),
+    0,
+  );
+  assert.equal(old.result, "water");
+});
+
+test("a chasm or out of bounds costs a stroke, as the water does", () => {
+  for (const r of ["water", "fell", "chasm", "out"]) assert.ok(penalty(r));
+  for (const r of ["rest", "cup", "lost"]) assert.ok(!penalty(r));
+});
+
+// A lane with rollers across its second tile, running north.
+function rollersLane(extra = {}) {
+  const h = lane(4);
+  h.tiles[1].rollers = {
+    dir: [0, -1],
+    len: 3.2,
+    waves: 2,
+    amp: 0.1,
+    ...extra,
+  };
+  return h;
+}
+const north = (p) => quantise(-Math.PI / 2, p);
+function roll(h, p) {
+  const pt = strike(h, ballAt(0, -TILE + 1.9), north(p), 0);
+  let hops = 0;
+  while (!pt.done) {
+    step(pt);
+    if (pt.hits.includes("hop")) hops++;
+  }
+  return { ...pt, hops, along: -TILE - pt.z };
+}
+
+test("rollers: too soft and it settles in a trough", () => {
+  const h = rollersLane();
+  let trough = 0;
+  for (let p = 0.1; p < 0.3; p += 0.01) {
+    const r = roll(h, p);
+    assert.equal(r.result, "rest");
+    // Between the crests: at the bottom of a trough, on the flat level.
+    if (r.along > -1.5 && r.along < 1.5) {
+      trough++;
+      assert.ok(heightAt(h, r.x, r.z) < 0.02, `p ${p}: at ${r.along}`);
+    }
+  }
+  assert.ok(trough >= 2);
+});
+
+test("rollers: firm and it rolls over them; too hard and it leaves the crests", () => {
+  const h = rollersLane();
+  const over = [],
+    hopped = [];
+  for (let p = 0.15; p <= 0.6; p += 0.025) {
+    const r = roll(h, p);
+    if (r.along > 1.6 && !r.hops) over.push(p);
+    if (r.hops) hopped.push(p);
+  }
+  assert.ok(over.length, "a putt that rolls every wave");
+  assert.ok(hopped.length, "and one that flies some");
+  assert.ok(Math.min(...hopped) > Math.min(...over), "the harder ones");
+});
+
+test("off a crest it flies, and comes down on the felt", () => {
+  const h = rollersLane();
+  const pt = strike(h, ballAt(0, -TILE + 1.9), north(0.5), 0);
+  let flew = false;
+  while (!pt.done) {
+    step(pt);
+    if (pt.air) {
+      flew = true;
+      assert.ok(pt.y >= heightAt(h, pt.x, pt.z) - 1e-9, "never under it");
+    }
+  }
+  assert.ok(flew);
+  assert.notEqual(pt.result, "out");
+});
+
+test("the flagstick: in for a putt from off the cup's square, and solid", () => {
+  const h = lane(3);
+  h.pin = true;
+  const { x, z } = h.cup;
+  // From two squares back, hard, straight at the cup: it strikes the pin.
+  const far = strike(h, ballAt(x, z + 2 * TILE), north(0.9), 0);
+  assert.ok(far.pin);
+  let pinged = false;
+  while (!far.done) {
+    step(far);
+    if (far.hits.includes("pin")) pinged = true;
+  }
+  assert.ok(pinged, "off the pin");
+  // From the cup's own square it's out: the same putt rolls through.
+  const near = strike(h, ballAt(x, z + 1.2), north(0.9), 0);
+  assert.equal(near.pin, false);
+  while (!near.done) {
+    step(near);
+    assert.ok(!near.hits.includes("pin"));
+  }
+  // And a course without a solid pin (the first generator's) never has one.
+  delete h.pin;
+  assert.equal(strike(h, ballAt(x, z + 2 * TILE), north(0.9), 0).pin, false);
+});
+
+test("the sails shut the middle door most of the time, not always", () => {
+  const { h, st } = findStructure((s) => s.kind === "windmill");
+  const mid = st.doors.find((d) => d.c === 0);
+  let blocked = 0,
+    n = 0;
+  for (let k = 0; k < 1200; k += 7, n++)
+    if (throughDoor(h, st, mid, k).hits.includes("sail")) blocked++;
+  // Down for 2 × SAILS.down of each quarter turn: about 70%.
+  assert.ok(blocked / n > 0.55 && blocked / n < 0.85, `blocked ${blocked / n}`);
+});

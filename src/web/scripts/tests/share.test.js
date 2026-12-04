@@ -33,6 +33,7 @@ import {
   shareIdFrom,
   seedCode,
   parseSeedCode,
+  findSeedCode,
 } from "../share.js";
 import { EMOJI, MAX_STROKES } from "../constants.js";
 
@@ -112,6 +113,16 @@ test("a Free play course travels as its seed", () => {
   assert.equal(parseSeedCode("not hex"), null);
 });
 
+test("a Free play round says which generator laid its course out", () => {
+  const free = { ...round, day: null, seed: 0xf00dcafe };
+  // Rounds shared before the second generator carry none: the first.
+  assert.equal(decodeRound(encodeRound(free)).gen, 1);
+  assert.equal(decodeRound(encodeRound({ ...free, gen: 1 })).gen, 1);
+  assert.equal(decodeRound(encodeRound({ ...free, gen: 2 })).gen, 2);
+  // A day's or a week's is the day's or the week's own (daily.js).
+  assert.equal(decodeRound(encodeRound({ ...round, gen: 2 })).gen, undefined);
+});
+
 test("a picked-up hole counts the most a hole can", () => {
   assert.equal(holeStrokes([shot(), shot(), shot()]), MAX_STROKES);
   assert.equal(holeStrokes([]), MAX_STROKES);
@@ -146,4 +157,19 @@ test("a weekly tour travels as its week", () => {
   assert.equal(back.day, null);
   assert.equal(back.seed, null);
   assert.match(card(tour), /^⛳ Putt Hippo · weekly tour #3 — /);
+});
+
+test("a course code pasted in is found in whatever came with it", () => {
+  for (const text of [
+    "983A70F0",
+    " 983a70f0 \n",
+    "`983A70F0`",
+    "| Rollers | `983A70F0` | 1 |",
+    "on course 983A70F0, against their ball.",
+    "0x983A70F0",
+  ])
+    assert.equal(findSeedCode(text), 0x983a70f0, text);
+  assert.equal(findSeedCode("F00D"), 0xf00d);
+  for (const text of ["", "hello", "1234567890", "course 12345"])
+    assert.equal(findSeedCode(text), null, text);
 });

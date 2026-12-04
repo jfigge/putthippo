@@ -105,10 +105,25 @@ export const parseSeedCode = (s) =>
     ? parseInt(s, 16) >>> 0
     : null;
 
+// A code found in pasted text: the code alone, or within whatever came with
+// it ("`983A70F0`", "course 983A70F0, against their ball."), as eight hex
+// digits standing on their own.
+export function findSeedCode(text) {
+  const s = String(text || "").trim();
+  const alone = parseSeedCode(s.replace(/^[`'"#\s]+|[`'".,;\s]+$/g, ""));
+  if (alone !== null) return alone;
+  const m = /(?:^|[^0-9A-Z])(?:0x)?([0-9A-F]{8})(?![0-9A-Z])/i.exec(s);
+  return m ? parseInt(m[1], 16) >>> 0 : null;
+}
+
 // ── The round, as text ───────────────────────────────────────────────────────
 //
 //   1|d42|Jason|a,p,k,x,z,f/…;…        (d42: daily #42; sF00DCAFE: free seed;
 //                                        w3: the weekly tour of week #3)
+//
+// A free seed is laid out by the generator it was played on (course.js
+// GEN): sF00DCAFE is the first, sF00DCAFEg2 the second. A day or a week
+// says which itself (daily.js).
 //
 // Numbers are integers: angle and power in thousandths, positions in
 // hundredths. f is how the putt ended: c in the cup, w in the water, r at
@@ -119,7 +134,7 @@ export function encodeRound(round) {
     ? `d${round.day}`
     : round.week
       ? `w${round.week}`
-      : `s${seedCode(round.seed)}`;
+      : `s${seedCode(round.seed)}${round.gen > 1 ? `g${round.gen}` : ""}`;
   const holes = round.holes.map((h) =>
     h.shots
       .map((s) =>
@@ -151,12 +166,15 @@ export function decodeRound(code) {
     if (!Number.isInteger(n) || n < 1 || n > 18) return null;
     let day = null,
       seed = null,
-      week = null;
+      week = null,
+      gen = null;
+    const free = /^s([0-9A-F]{8})(?:g(\d))?$/.exec(course);
     if (/^d\d{1,5}$/.test(course)) day = Number(course.slice(1));
     else if (/^w\d{1,4}$/.test(course)) week = Number(course.slice(1));
-    else if (/^s[0-9A-F]{8}$/.test(course))
-      seed = parseSeedCode(course.slice(1));
-    else return null;
+    else if (free) {
+      seed = parseSeedCode(free[1]);
+      gen = Number(free[2] || 1);
+    } else return null;
     const holes = body.split(";").map((h) =>
       h
         ? h.split("/").map((s) => {
@@ -178,7 +196,14 @@ export function decodeRound(code) {
         : [],
     );
     if (holes.length !== n) return null;
-    return { day, seed, week, name: name || "A friend", holes };
+    return {
+      day,
+      seed,
+      week,
+      ...(gen && { gen }),
+      name: name || "A friend",
+      holes,
+    };
   } catch {
     return null;
   }

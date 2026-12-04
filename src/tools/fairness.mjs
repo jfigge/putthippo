@@ -22,16 +22,21 @@
 //
 //   node tools/fairness.mjs [firstDay] [lastDay]
 //   node tools/fairness.mjs --weekly [firstWeek] [lastWeek]
+//   node tools/fairness.mjs --gen 2 [first] [last]
+//
+// Each course is laid out by its own generator (daily.js); --gen lays them
+// all out by another, to try a new one on days already played.
 //
 // Each stroke it tries a fan of angles about the way on, and a range of
 // powers, rolls each one out with the game's own physics (struck at the
 // tick it would be, so the moving parts are where they'd be), and keeps the
-// one that leaves the ball nearest the cup along the lane. It is no
-// golfer, so its scores run above par; the point is that it gets round.
+// one that leaves the ball nearest the cup along the lane. Seeing every
+// putt's end before it picks one, it goes round well under par; the point
+// is only that it gets round.
 
 import { makeRound } from "../web/scripts/course.js";
-import { simulate, quantise, ballAt } from "../web/scripts/physics.js";
-import { daySeed, weekSeed } from "../web/scripts/daily.js";
+import { simulate, quantise, ballAt, penalty } from "../web/scripts/physics.js";
+import { daySeed, weekSeed, dayGen, weekGen } from "../web/scripts/daily.js";
 import { MAX_STROKES, TILE } from "../web/scripts/constants.js";
 import { tileAt } from "../web/scripts/course.js";
 
@@ -92,8 +97,8 @@ export function playHole(hole) {
         if (!best || score < best.score) best = { score, r };
       }
     if (best.r.result === "cup") return { strokes, holed: true };
-    // Water or a fall is a stroke more, and back where it was.
-    if (best.r.result === "water" || best.r.result === "fell") strokes++;
+    // Water, a fall or out of bounds is a stroke more, and back where it was.
+    if (penalty(best.r.result)) strokes++;
     ball = ballAt(best.r.x, best.r.z);
     k += best.r.ticks + 240;
   }
@@ -102,14 +107,18 @@ export function playHole(hole) {
 
 // Every hole of daily courses `from`..`to` (or weekly tours, `weekly`): the
 // ones the bot couldn't hole, and its strokes against par.
-export function survey(from, to, { weekly = false, log = null } = {}) {
+export function survey(
+  from,
+  to,
+  { weekly = false, gen = null, log = null } = {},
+) {
   const stuck = [];
   let strokes = 0,
     par = 0;
   for (let day = from; day <= to; day++) {
     const round = weekly
-      ? makeRound(weekSeed(day), 18, 1)
-      : makeRound(daySeed(day), 9);
+      ? makeRound(weekSeed(day), 18, 1, gen ?? weekGen(day))
+      : makeRound(daySeed(day), 9, 0, gen ?? dayGen(day));
     const line = [];
     round.forEach((h, i) => {
       const r = playHole(h);
@@ -125,12 +134,18 @@ export function survey(from, to, { weekly = false, log = null } = {}) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const args = process.argv.slice(2);
-  const weekly = args[0] === "--weekly";
-  if (weekly) args.shift();
+  let weekly = false,
+    gen = null;
+  while (args[0]?.startsWith("--")) {
+    const a = args.shift();
+    if (a === "--weekly") weekly = true;
+    else if (a === "--gen") gen = Number(args.shift());
+  }
   const from = Number(args[0] || 1),
     to = Number(args[1] || (weekly ? 12 : 60));
   const { stuck, strokes, par } = survey(from, to, {
     weekly,
+    gen,
     log: console.log,
   });
   console.log(

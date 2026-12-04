@@ -30,8 +30,16 @@
 // This module is pure data: physics.js rolls a ball over what it returns and
 // scene.js builds the meshes. Neither may draw randomness of its own.
 
-import { mulberry32, hash } from "./rng.js";
-import { TILE, STEP_H, WALL_R, BALL_R } from "./constants.js";
+import { mulberry32, hash, mix } from "./rng.js";
+import { TILE, STEP_H, WALL_R, BALL_R, WATER_SKIM } from "./constants.js";
+
+// Which generator lays a course out. A day's course never changes, so a new
+// kind of thing on the lane comes with a new generator, and daily.js says
+// which days and weeks get it; everything the first one lays out, it lays
+// out exactly as it always did (course.test.js pins it). The second adds the
+// jump, the lighthouse, the pirate ship's flag, and water that varies in
+// size and can be skimmed.
+export const GEN = 2;
 
 // ── Structures and bridges ───────────────────────────────────────────────────
 // A structure stands across a straight tile, rail to rail, so the only way
@@ -66,6 +74,77 @@ const CANNONS = [
   { side: -1, c: -1.3 },
   { side: -1, c: 1.3 },
 ];
+// From the second generator the ship flies a flag, run up and down its mast
+// over and over: the black flag (three times in five) and the hatch fires
+// you onwards, the red and it fires you back. Which is flown each time is a
+// hash of the hole's seed and the count of hoists, so it looks random and
+// replays; what counts is the flag on the halyard as the ball goes in.
+// Ticks: up, down, and a pause at the foot while the flag is changed.
+export const FLAG = { up: 100, down: 100, low: 50 };
+
+// A windmill's sails: tapered, 0.36 wide at the hub end but 1.48 at the
+// tips, so the gaps between the four there are only 55% of the way round
+// (each sail 45% of a quarter of 2π × 2.1), and long enough to sweep the
+// felt, so a ball can't roll under one. A sail shuts the middle door while
+// it (and a ball's width) overlaps the door where a ball rolls, at the
+// hub's height less a ball's: `down`, half that, in radians either side of
+// straight down.
+export const SAILS = (() => {
+  const hub = 2.15,
+    from = 0.3,
+    to = 2.1,
+    inner = 0.36;
+  const outer = (0.45 * 2 * Math.PI * to) / 4;
+  const rb = hub - BALL_R;
+  const w = inner + ((outer - inner) * (rb - from)) / (to - from);
+  return {
+    hub,
+    from,
+    to,
+    inner,
+    outer,
+    down: (DOOR_W / 2 + BALL_R + w / 2) / rb,
+  };
+})();
+
+// The jump (second generator): a kicker ramp up to a lip, and a chasm
+// across the lane from the lip to the tile's far edge. Over it is a corner
+// or the cup's tile, so too hard and the ball flies the far rail and is out
+// of bounds; too soft and it drops into the chasm. Its gap, kicker and lip
+// vary from hole to hole.
+export const JUMP = { gap: [1.3, 1.9], len: [0.8, 1.1], rise: [0.22, 0.4] };
+
+// Rollers (second generator): a band of the felt, rail to rail, rolled into
+// whole sine waves across the lane, so a putt goes up, down, up, down; one
+// too soft settles in a trough, one too hard leaves the crests (physics.js).
+// Each wave starts and ends on the flat, level with the felt around it.
+// Their height is kept low enough that a putt struck just right rolls every
+// wave without leaving a crest (the felt's drag over a wave against how
+// fast a crest can be taken: v² × amp × (2π/λ)² / 2 < G).
+export const ROLLERS = { len: 3.2, waves: [2, 3], amp: [0.08, 0.11] };
+// A mogul field (second generator): a round patch of bumps, two sine waves
+// crossed, fading to the flat at its edge as sand or water would end.
+// Half as big again as a sand trap, so long as it fits between the rails.
+const SAND_R = 1.1;
+// Bumps about 0.85 across and up to 0.2 high: big enough to see and feel.
+export const MOGULS = { size: 1.5, wave: [0.75, 0.96], amp: [0.12, 0.19] };
+
+// The lighthouse (second generator): a square stone base with one door,
+// on a harbour wall that closes the lane, and a striped tower. Whatever
+// goes in the door is carried up to the lamp and let go the way the lamp
+// was turned as it went in, to fall about as far off as the lighthouse is
+// tall: over the wall, back down the lane, or off the course, as the beam
+// said.
+export const LIGHTHOUSE = {
+  at: -0.5, // the tower's middle, along the lane from the tile centre
+  base: 0.72, // half the base's width
+  baseH: 0.8, // the base's height: a ball in the air above it clears it
+  wallH: 1.15, // the harbour wall's
+  top: 3.0, // the lamp's gallery, above the felt, where the ball is let go
+  out: 0.7, // and how far from the middle
+  land: 3.4, // how far from the middle a ball lets go lands
+  climb: 150, // ticks up the stairs
+};
 
 // The blimp: a narrow ramp straight ahead at a corner, a dock beyond the
 // rail, and a blimp that shuttles from there across a pond to the top of the
@@ -133,14 +212,15 @@ export const holeSeed = (seed, index) => hash(`${seed >>> 0}:${index}`);
 // A whole round: `holes` holes, each harder than the last. Tier 1 is the
 // weekly tour: every hole laid out as if it were well into a round (longer,
 // turnier, more in the way), building to the hardest by the last.
-export function makeRound(seed, holes, tier = 0) {
+// `gen` is the generator (GEN above; daily.js picks it for a day or a week).
+export function makeRound(seed, holes, tier = 0, gen = 1) {
   const list = [];
   for (let i = 0; i < holes; i++)
-    list.push(makeHole(holeSeed(seed, i), i, holes, tier));
+    list.push(makeHole(holeSeed(seed, i), i, holes, tier, gen));
   return list;
 }
 
-export function makeHole(seed, index = 0, total = 9, tier = 0) {
+export function makeHole(seed, index = 0, total = 9, tier = 0, gen = 1) {
   const r = mulberry32(seed);
   // How far into the round, 0…1: the difficulty everything below scales by.
   const at = total > 1 ? index / (total - 1) : 0.5;
@@ -169,13 +249,35 @@ export function makeHole(seed, index = 0, total = 9, tier = 0) {
   // two running; one bridge a hole at most. (A blimp hole's levels are its
   // own, set just above.)
   let level = 0,
-    bridged = false;
+    bridged = false,
+    jumped = false;
   for (let i = 0; i <= last && !loop; i++) {
     const t = tiles[i];
     t.level = level;
     const prev = tiles[i - 1];
     if (i === 0 || i === last || !straight(t) || prev.ramp || prev.bridge)
       continue;
+    // A jump wants a corner (or the cup's tile) beyond its chasm, so there
+    // is a far rail to fly. (The first generator draws nothing here.)
+    const next = tiles[i + 1];
+    if (
+      gen >= 2 &&
+      !jumped &&
+      (i + 1 === last || !straight(next)) &&
+      r.chance(0.06 + 0.08 * d)
+    ) {
+      jumped = true;
+      const gap = r.range(JUMP.gap[0], JUMP.gap[1] + 0.5 * d);
+      const len = Math.min(r.range(...JUMP.len), TILE - 0.8 - gap);
+      t.feature = "jump";
+      t.jump = {
+        dir: t.inDir,
+        lip: HALF - gap,
+        len,
+        rise: r.range(...JUMP.rise),
+      };
+      continue;
+    }
     if (r.chance(0.22 + 0.25 * d)) {
       const up = level <= -1 || (level < 2 && r.chance(0.62));
       t.ramp = { from: level, to: level + (up ? 1 : -1), dir: t.inDir };
@@ -215,6 +317,8 @@ export function makeHole(seed, index = 0, total = 9, tier = 0) {
   for (let i = 1; i < last; i++) {
     const t = tiles[i];
     if (t.ramp || t.bridge || t.feature || t.landing) continue;
+    // Where a jump comes down stays clear.
+    if (tiles[i - 1].jump) continue;
     const dir = t.inDir,
       cross = right(dir);
     const at = (along, side) => [
@@ -229,7 +333,35 @@ export function makeHole(seed, index = 0, total = 9, tier = 0) {
       r.chance(0.2 + 0.15 * d + (tier ? 0.1 : 0))
     ) {
       t.feature = "structure";
-      structures.push(makeStructure(r, tiles, i));
+      structures.push(makeStructure(r, tiles, i, gen));
+      continue;
+    }
+    // Now and then (rarer than the rest) rollers or a mogul field. (The
+    // first generator draws nothing here.)
+    if (gen >= 2 && r.chance(0.06)) {
+      if (sp && r.chance(0.7)) {
+        t.feature = "rollers";
+        const waves = r.int(...ROLLERS.waves);
+        // Three shorter waves curve more sharply: lower, for the same window.
+        const amp =
+          r.range(ROLLERS.amp[0], ROLLERS.amp[1] + 0.02 * d) *
+          (waves > 2 ? 0.7 : 1);
+        t.rollers = { dir, len: ROLLERS.len, waves, amp };
+      } else {
+        t.feature = "moguls";
+        const mr = Math.min(SAND_R * MOGULS.size, LANE_HALF - 0.05);
+        // On its tile, clear of the rails.
+        const room = LANE_HALF - mr - 0.05,
+          way = Math.min(0.3, HALF - mr - 0.02);
+        const [x, z] = at(r.range(-way, way), r.range(-room, room));
+        t.moguls = {
+          x,
+          z,
+          r: mr,
+          wave: r.range(...MOGULS.wave),
+          amp: r.range(MOGULS.amp[0], MOGULS.amp[1] + 0.03 * d),
+        };
+      }
       continue;
     }
     // The tour leaves fewer tiles bare, and leans to gates, sand and water.
@@ -265,19 +397,22 @@ export function makeHole(seed, index = 0, total = 9, tier = 0) {
     } else if (f === "spinner") {
       moving++;
       const [x, z] = at(0, 0);
-      spinners.push({
+      const s = {
         x,
         z,
         half: 1.55,
         r: 0.07,
         w: r.range(1.0, 1.8) * (r.chance(0.5) ? 1 : -1),
         phase: r.range(0, Math.PI * 2),
-      });
+      };
+      // The second generator's blades are 60% to the whole of the first's.
+      if (gen >= 2) s.half = 1.55 * r.range(0.6, 1);
+      spinners.push(s);
       bumpers.push({ x, z, r: 0.16, hub: true });
     } else if (f === "gate") {
       moving++;
       const [x, z] = at(r.range(-0.4, 0.4), 0);
-      gates.push({
+      const g = {
         x,
         z,
         axis: cross,
@@ -286,10 +421,21 @@ export function makeHole(seed, index = 0, total = 9, tier = 0) {
         amp: 0.72,
         w: r.range(1.2, 2.2),
         phase: r.range(0, Math.PI * 2),
-      });
+      };
+      // The second generator's gates are 70% to the whole of the first's.
+      if (gen >= 2) g.half = 0.9 * r.range(0.7, 1);
+      gates.push(g);
     } else if (f === "sand") {
       const [x, z] = at(r.range(-0.6, 0.6), r.range(-0.8, 0.8));
-      sands.push({ x, z, r: 1.1 });
+      sands.push({ x, z, r: SAND_R });
+    } else if (f === "water" && gen >= 2) {
+      // Smaller on the whole, and of all sizes, tucked against a rail, so
+      // the way past is always wider than the water; and a firm putt skims
+      // across it (physics.js).
+      const wr = r.range(0.45, 0.6 + 0.3 * d);
+      const side = (r.chance(0.5) ? 1 : -1) * (LANE_HALF - wr - 0.04);
+      const [x, z] = at(r.range(-0.8, 0.8), side);
+      waters.push({ x, z, r: wr, skim: WATER_SKIM });
     } else if (f === "water") {
       const side = (r.chance(0.5) ? 1 : -1) * (d > 0.6 ? 0.75 : 1.0);
       const [x, z] = at(r.range(-0.8, 0.8), side);
@@ -328,7 +474,11 @@ export function makeHole(seed, index = 0, total = 9, tier = 0) {
     (t) => t.inDir && t.outDir && !same(t.inDir, t.outDir),
   ).length;
   const hazards =
-    spinners.length + gates.length + waters.length + structures.length;
+    spinners.length +
+    gates.length +
+    waters.length +
+    structures.length +
+    tiles.filter((t) => t.rollers || t.moguls).length;
   const par = Math.max(
     2,
     Math.min(
@@ -357,6 +507,9 @@ export function makeHole(seed, index = 0, total = 9, tier = 0) {
     blimp,
     lookup: new Map(tiles.map((t, i) => [key(t.gx, t.gz), i])),
   };
+  // The second generator's flagstick is solid (physics.js), and is taken
+  // out for a putt from the cup's own square.
+  if (gen >= 2) hole.pin = true;
   hole.scenery = scenery(r, hole);
   return hole;
 }
@@ -515,13 +668,14 @@ function makeBlimp(r, tiles, loop) {
   };
 }
 
-function makeStructure(r, tiles, i) {
+function makeStructure(r, tiles, i, gen = 1) {
   const t = tiles[i];
   const dir = t.inDir,
     cross = right(dir);
-  const kind = r.pick(["windmill", "windmill", "house", "barn", "ship"]);
-  if (kind === "ship") {
-    t.plank = { ...PLANK, dir, end: STRUCT_FRONT, c: 0, half: DOOR_W / 2 };
+  const kinds = ["windmill", "windmill", "house", "barn", "ship"];
+  const kind = r.pick(gen >= 2 ? [...kinds, "lighthouse"] : kinds);
+  if (kind === "lighthouse") {
+    const L = LIGHTHOUSE;
     return {
       kind,
       tile: i,
@@ -529,12 +683,28 @@ function makeStructure(r, tiles, i) {
       z: t.cz,
       dir,
       cross,
-      doors: [
-        {
-          c: 0,
-          exit: { kind: "cannons", cannons: CANNONS, ticks: r.int(70, 110) },
-        },
-      ],
+      // The door wall is the base's front, not STRUCT_FRONT.
+      front: L.at - L.base,
+      tower: { x: t.cx + dir[0] * L.at, z: t.cz + dir[1] * L.at },
+      lamp: {
+        w: r.range(0.5, 0.8) * (r.chance(0.5) ? 1 : -1),
+        phase: r.range(0, Math.PI * 2),
+      },
+      doors: [{ c: 0, exit: { kind: "lamp", ticks: L.climb } }],
+    };
+  }
+  if (kind === "ship") {
+    t.plank = { ...PLANK, dir, end: STRUCT_FRONT, c: 0, half: DOOR_W / 2 };
+    const exit = { kind: "cannons", cannons: CANNONS, ticks: r.int(70, 110) };
+    if (gen >= 2) exit.flag = { fly: r.int(300, 480), phase: r.int(0, 9999) };
+    return {
+      kind,
+      tile: i,
+      x: t.cx,
+      z: t.cz,
+      dir,
+      cross,
+      doors: [{ c: 0, exit }],
     };
   }
   const doors = r.pick(KINDS[kind].doors);
@@ -621,6 +791,7 @@ function structureFaces(st) {
       [bx, bz] = P(along, c1);
     return { ax, az, bx, bz, r: FACE_R };
   };
+  if (st.kind === "lighthouse") return lighthouseFaces(st, P);
   const out = [];
   let c = -HALF;
   for (const d of [...st.doors].sort((a, b) => a.c - b.c)) {
@@ -629,6 +800,31 @@ function structureFaces(st) {
   }
   out.push(seg(STRUCT_FRONT, c, HALF));
   out.push(seg(STRUCT_BACK, -HALF, HALF));
+  return out;
+}
+
+// A lighthouse's: the base, its door in the front, and the harbour wall on
+// from its back corners to the rails. Each says how high it stands (h,
+// above its tile's felt) so a ball in the air can pass over it.
+function lighthouseFaces(st, P) {
+  const L = LIGHTHOUSE,
+    B = L.base,
+    f = L.at - B,
+    b = L.at + B;
+  const w = (a0, c0, a1, c1, h, r = FACE_R) => {
+    const [ax, az] = P(a0, c0),
+      [bx, bz] = P(a1, c1);
+    return { ax, az, bx, bz, r, tile: st.tile, h };
+  };
+  const out = [
+    w(f, -B, f, -DOOR_W / 2, L.baseH),
+    w(f, DOOR_W / 2, f, B, L.baseH),
+    w(b, -B, b, B, L.baseH),
+  ];
+  for (const s of [-1, 1]) {
+    out.push(w(f, s * B, b, s * B, L.baseH));
+    out.push(w(b, s * B, b, s * HALF, L.wallH, 0.08));
+  }
   return out;
 }
 
@@ -669,6 +865,31 @@ function railsOf(tiles) {
       const s = right(d);
       const mx = t.cx + d[0] * HALF,
         mz = t.cz + d[1] * HALF;
+      if (
+        t.jump &&
+        !same(d, t.jump.dir) &&
+        !same(d, [-t.jump.dir[0], -t.jump.dir[1]])
+      ) {
+        // Beside a jump the rails stop at the lip: over the chasm there is
+        // nothing to keep a ball in. One piece along the flat, one beside
+        // the kicker, so each sits square on the felt it guards.
+        const k = s[0] * t.jump.dir[0] + s[1] * t.jump.dir[1];
+        const foot = t.jump.lip - t.jump.len;
+        for (const [a0, a1] of [
+          [-HALF, foot],
+          [foot, t.jump.lip],
+        ])
+          walls.push({
+            ax: mx + s[0] * a0 * k,
+            az: mz + s[1] * a0 * k,
+            bx: mx + s[0] * a1 * k,
+            bz: mz + s[1] * a1 * k,
+            r: WALL_R,
+            tile: i,
+            edge: true,
+          });
+        continue;
+      }
       if (
         t.bridge &&
         !same(d, t.bridge.dir) &&
@@ -756,6 +977,16 @@ export function tileAt(hole, x, z) {
 // bridge's arch. scene.js uses it for a point on a tile's own edge, where
 // tileAt could pick the neighbour.
 export function feltOf(t, x, z) {
+  if (t.jump) {
+    // Flat, then up the kicker to the lip. (Beyond the lip is the chasm,
+    // gapAt; the flat's height stands in for it.)
+    const j = t.jump;
+    const a = (x - t.cx) * j.dir[0] + (z - t.cz) * j.dir[1];
+    const u = (a - (j.lip - j.len)) / j.len;
+    return (
+      t.level * STEP_H + (u > 0 && a <= j.lip ? Math.min(1, u) * j.rise : 0)
+    );
+  }
   if (t.ramp) {
     const [dx, dz] = t.ramp.dir;
     const k = Math.max(
@@ -778,7 +1009,47 @@ export function feltOf(t, x, z) {
       b.from === b.to ? (b.hump * (1 - Math.cos(2 * Math.PI * u))) / 2 : 0;
     return (b.from + (b.to - b.from) * u) * STEP_H + arch;
   }
+  if (t.rollers) return t.level * STEP_H + rollersAt(t, x, z)[0];
+  if (t.moguls) return t.level * STEP_H + mogulsAt(t.moguls, x, z)[0];
   return t.level * STEP_H;
+}
+
+// Rollers' height above the flat at (x, z), and its rise along the lane per
+// unit: whole waves of (1 − cos), so each meets the flat level and flat.
+function rollersAt(t, x, z) {
+  const ro = t.rollers;
+  const a = (x - t.cx) * ro.dir[0] + (z - t.cz) * ro.dir[1];
+  const u = (a + ro.len / 2) / ro.len;
+  if (u <= 0 || u >= 1) return [0, 0];
+  const k = (2 * Math.PI * ro.waves) / ro.len;
+  const th = 2 * Math.PI * ro.waves * u;
+  return [(ro.amp * (1 - Math.cos(th))) / 2, ((ro.amp * k) / 2) * Math.sin(th)];
+}
+
+// A mogul field's height above the flat at (x, z), and its rise along x
+// and z per unit: bumps of two crossed waves, one on the middle, under a
+// (1 + cos) dome that is flat, and level with the felt, at the edge.
+function mogulsAt(m, x, z) {
+  const dx = x - m.x,
+    dz = z - m.z;
+  const rho = Math.hypot(dx, dz);
+  if (rho >= m.r) return [0, 0, 0];
+  const k = (2 * Math.PI) / m.wave;
+  const cx = Math.cos(k * dx),
+    cz = Math.cos(k * dz);
+  const P = ((1 + cx) * (1 + cz)) / 4;
+  const W = (1 + Math.cos((Math.PI * rho) / m.r)) / 2;
+  const dW =
+    rho > 1e-9
+      ? ((-Math.PI / (2 * m.r)) * Math.sin((Math.PI * rho) / m.r)) / rho
+      : 0;
+  const Px = (-k * Math.sin(k * dx) * (1 + cz)) / 4,
+    Pz = (-k * Math.sin(k * dz) * (1 + cx)) / 4;
+  return [
+    m.amp * W * P,
+    m.amp * (dW * dx * P + W * Px),
+    m.amp * (dW * dz * P + W * Pz),
+  ];
 }
 
 // The felt's height at (x, z).
@@ -792,6 +1063,13 @@ export function heightAt(hole, x, z) {
 export function slopeAt(hole, x, z) {
   const t = tileAt(hole, x, z);
   if (!t) return [0, 0];
+  if (t.jump) {
+    const j = t.jump;
+    const a = (x - t.cx) * j.dir[0] + (z - t.cz) * j.dir[1];
+    if (a <= j.lip - j.len || a > j.lip) return [0, 0];
+    const k = j.rise / j.len;
+    return [-j.dir[0] * k, -j.dir[1] * k];
+  }
   if (t.ramp) {
     const rise = (t.ramp.to - t.ramp.from) * (STEP_H / TILE);
     return [-t.ramp.dir[0] * rise, -t.ramp.dir[1] * rise];
@@ -811,8 +1089,20 @@ export function slopeAt(hole, x, z) {
       dh = ((b.hump * Math.PI) / (2 * b.span)) * Math.sin(2 * Math.PI * u);
     return [-b.dir[0] * dh, -b.dir[1] * dh];
   }
+  if (t.rollers) {
+    const dh = rollersAt(t, x, z)[1];
+    return [-t.rollers.dir[0] * dh, -t.rollers.dir[1] * dh];
+  }
+  if (t.moguls) {
+    const [, gx, gz] = mogulsAt(t.moguls, x, z);
+    return [-gx, -gz];
+  }
   return [0, 0];
 }
+
+// Is tile t's felt bumpy (rollers or moguls), where a fast ball can leave
+// the crests and land on a slope?
+export const bumpy = (t) => !!(t && (t.rollers || t.moguls));
 
 // How far up a gangplank or the blimp's ramp (x, z) is, 0 at its foot … 1 at the hatch,
 // or null off it.
@@ -825,6 +1115,14 @@ function plankAt(t, x, z) {
   if (Math.abs(c) > DOOR_W / 2 || a < STRUCT_FRONT - p.len || a > STRUCT_FRONT)
     return null;
   return (a - (STRUCT_FRONT - p.len)) / p.len;
+}
+
+// Is (x, z) over a jump's chasm, past its lip?
+export function gapAt(hole, x, z) {
+  const t = tileAt(hole, x, z);
+  if (!t || !t.jump) return false;
+  const j = t.jump;
+  return (x - t.cx) * j.dir[0] + (z - t.cz) * j.dir[1] > j.lip;
 }
 
 // Has a ball at (x, z) rolled off a bridge's deck?
@@ -879,7 +1177,8 @@ export function blimpAt(b, k) {
 const ease = (u) => u * u * (3 - 2 * u);
 
 // A windmill's sails at tick k, and whether one is down across its middle
-// door: four sails, so one is down for 0.64 rad in every quarter turn.
+// door: four sails, so one is down for a while (SAILS.down either side of
+// straight down) in every quarter turn.
 export function sailAngle(bl, k, dt) {
   return bl.phase + bl.w * k * dt;
 }
@@ -887,7 +1186,27 @@ export function sailDown(bl, k, dt) {
   const q = Math.PI / 2;
   let a = sailAngle(bl, k, dt) % q;
   if (a < 0) a += q;
-  return a < 0.32 || a > q - 0.32;
+  return a < SAILS.down || a > q - SAILS.down;
+}
+
+// A pirate ship's flag at tick k: whether it's the black one (onwards) or
+// the red (back at you), and how far up the mast it is, 0…1.
+export function flagAt(f, seed, k) {
+  const P = FLAG.up + f.fly + FLAG.down + FLAG.low;
+  const t = k + f.phase;
+  const n = Math.floor(t / P);
+  let p = t - n * P;
+  let h = 0;
+  if (p < FLAG.up) h = p / FLAG.up;
+  else if ((p -= FLAG.up) < f.fly) h = 1;
+  else if ((p -= f.fly) < FLAG.down) h = 1 - p / FLAG.down;
+  return { jolly: mix(seed ^ 0x5eaf1a6, n) % 5 < 3, h };
+}
+
+// Which way a lighthouse's lamp points at tick k, as an angle in the
+// ground plane (x = cos, z = sin): the way a ball let go then flies.
+export function lampAngle(l, k, dt) {
+  return l.phase + l.w * k * dt;
 }
 
 // Where a moving obstacle is at tick `k` of the hole's clock.

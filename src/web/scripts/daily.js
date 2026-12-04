@@ -53,6 +53,17 @@ export const weekDays = (w) => [7 * w - 4, 7 * w + 2];
 // The seed a week's tour is laid out from.
 export const weekSeed = (w) => hash(`putthippo-weekly-${w}`);
 
+// Which generator lays a course out (course.js GEN). A day's course never
+// changes, so the second generator — the jump, the lighthouse, the ship's
+// flag, water that varies and can be skimmed — lays out the days from
+// GEN2_DAY and the tours from GEN2_WEEK, and every earlier one keeps the
+// first. Monday 14 December 2026 is both: day #17, and week #3's first day.
+// Free play takes the newest (share.js carries a shared round's).
+export const GEN2_DAY = 17;
+export const GEN2_WEEK = 3;
+export const dayGen = (day) => (day >= GEN2_DAY ? 2 : 1);
+export const weekGen = (w) => (w >= GEN2_WEEK ? 2 : 1);
+
 // A dev build may be asked for another day's course (make web DAY=n), to see
 // it before players do. A built game ignores the request.
 export function dayFromQuery(loc, dev) {

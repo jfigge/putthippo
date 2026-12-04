@@ -37,6 +37,7 @@ export const MAX_STROKES = 8; // a hole picks you up after this many
 // ball is 40% of the cup's width, and a lane is about 21 balls wide.
 export const BALL_R = 0.087;
 export const CUP_R = 0.22;
+export const CUP_DEPTH = 0.41; // 4 in, as a real one: the picture's, not the physics
 export const V_MAX = 20; // a full-power putt, units a second
 export const MIN_POWER = 0.04; // a pull shorter than this is no putt at all
 export const G = 18; // what a ramp pulls with
@@ -52,6 +53,24 @@ export const PULL = 0.9; // the cup's lip draws a slow ball in, units a second²
 export const STOP = 0.06; // slower than this on the flat and it has stopped
 export const DT = 1 / 120; // the simulation's fixed step: replays depend on it
 export const MAX_TICKS = 120 * 30; // a putt that has not settled in 30 s has
+
+// ── In the air, and over water (the second generator: course.js GEN) ────────
+// Off a jump's lip or out of the lighthouse's lamp the ball flies, falling
+// with G, the pull a ramp has; only what stands taller than it is high
+// can stop it.
+export const HOP = 3; // landing faster than this (falling), it hops again
+export const E_LAND = 0.25; // with this much of its fall turned back up
+export const LAND_KEEP = 0.65; // and keeps this much of its pace on landing
+// The grass beyond the lane, which the lane's tiles stand on (scene.js): a
+// ball in the air that reaches it is out. Low enough that a cup on the
+// lowest level (-1, its felt at -0.9) still has its whole depth above it.
+export const GRASS_Y = -1.4;
+export const CHASM_FALL = 0.6; // this far below the lip, it's gone into the chasm
+// Water the second generator lays out can be skimmed: faster than WATER_SKIM
+// a ball runs across it, slowed as by WATER_DRAG felts, and sinks if it
+// slows below that on the way over.
+export const WATER_SKIM = 6;
+export const WATER_DRAG = 3;
 
 // ── Quantising a shot, so a replay is the same putt ──────────────────────────
 // Angles to a thousandth of a radian and power to a thousandth: a challenge
@@ -74,6 +93,7 @@ export const COLORS = {
   grass: 0x1f5d2a,
   sand: 0xe8d29a,
   water: 0x3aa6e8,
+  shore: 0xd9cfb4,
   cup: 0x101410,
   flag: 0xff5a4e,
   bumper: 0xffd23f,

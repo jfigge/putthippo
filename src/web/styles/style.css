@@ -742,6 +742,10 @@ body.touch .tk {
   text-transform: uppercase;
   letter-spacing: 0.12em;
 }
+/* Not a course code: eight letters and digits, 0–9 and A–F. */
+#fCode.bad {
+  color: #ff8a80;
+}
 .initials {
   display: flex;
   gap: 10px;
