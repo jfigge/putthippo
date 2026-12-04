@@ -115,6 +115,9 @@ function buildMenu() {
           },
         ]
       : [{ label: "File", submenu: [{ role: "quit" }] }]),
+    // Without an Edit menu, macOS has no ⌘C/⌘V/⌘X/⌘A in the page's text
+    // boxes (the course code, initials and name).
+    { role: "editMenu" },
     { label: "View", submenu: view },
     { role: "windowMenu" },
     {
