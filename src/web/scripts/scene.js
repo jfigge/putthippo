@@ -189,6 +189,10 @@ export function makeScene(renderer) {
     }),
     sail: new THREE.MeshLambertMaterial({ color: 0xf7f3ea }),
     pipe: new THREE.MeshLambertMaterial({ color: 0x5f8f3a }),
+    // A tunnel pipe (third generator), mouth and outlet alike: corrugated
+    // orange, so it reads against the felt and the two are seen as one.
+    tunnel: new THREE.MeshLambertMaterial({ color: 0xe08a2c }),
+    tunnelRib: new THREE.MeshLambertMaterial({ color: 0xa85a16 }),
     hull: new THREE.MeshLambertMaterial({ color: 0x6b3f1f, flatShading: true }),
     hullDark: new THREE.MeshLambertMaterial({ color: 0x3e2410 }),
     gold: new THREE.MeshLambertMaterial({ color: 0xe0b23c }),
@@ -333,7 +337,7 @@ export function makeScene(renderer) {
     });
     for (const p of hole.pipes || []) {
       const m = culvert(hole, p);
-      group.add(m, pipeMesh(hole, p.exit));
+      group.add(m, pipeMesh(hole, p.exit, mats.tunnel));
       lows.push(m);
     }
     for (const st of hole.structures || []) {
@@ -1650,35 +1654,77 @@ export function makeScene(renderer) {
     const t = hole.tiles[p.tile];
     const g = new THREE.Group();
     g.position.set(p.x, t.level * STEP_H + p.half, p.z);
+    // Along +x, away from the tee; its mouth at x = 0 faces the tee.
     g.rotation.y = -Math.atan2(p.dir[1], p.dir[0]);
     const tube = new THREE.Mesh(
       new THREE.CylinderGeometry(p.half, p.half, p.len, 18, 1, true),
-      mats.pipe,
+      mats.tunnel,
     );
     tube.material.side = THREE.DoubleSide;
     tube.rotation.z = Math.PI / 2;
     tube.position.x = p.len / 2;
     tube.castShadow = true;
+    g.add(tube);
+    // Ribs round it, as a corrugated drain's.
+    for (let x = 0.22; x < p.len; x += 0.22) {
+      const rib = new THREE.Mesh(
+        new THREE.TorusGeometry(p.half + 0.012, 0.022, 6, 18),
+        mats.tunnelRib,
+      );
+      rib.rotation.y = Math.PI / 2;
+      rib.position.x = x;
+      g.add(rib);
+    }
+    // A flared mouth, dark inside, so it reads as a way in from any side.
+    const bell = new THREE.Mesh(
+      new THREE.CylinderGeometry(p.half + 0.07, p.half, 0.12, 18, 1, true),
+      mats.tunnel,
+    );
+    bell.material.side = THREE.DoubleSide;
+    bell.rotation.z = Math.PI / 2;
+    bell.position.x = -0.06;
     const rim = new THREE.Mesh(
-      new THREE.TorusGeometry(p.half, 0.03, 6, 18),
-      mats.pipe,
+      new THREE.TorusGeometry(p.half + 0.07, 0.03, 6, 18),
+      mats.tunnelRib,
     );
     rim.rotation.y = Math.PI / 2;
+    rim.position.x = -0.12;
     const dark = new THREE.Mesh(
       new THREE.CircleGeometry(p.half - 0.01, 18),
       mats.door,
     );
     dark.rotation.y = -Math.PI / 2;
     dark.position.x = 0.12;
-    const cap = new THREE.Mesh(new THREE.CircleGeometry(p.half, 18), mats.pipe);
+    const cap = new THREE.Mesh(
+      new THREE.CircleGeometry(p.half, 18),
+      mats.tunnel,
+    );
     cap.rotation.y = Math.PI / 2;
     cap.position.x = p.len;
-    g.add(tube, rim, dark, cap);
+    g.add(bell, rim, dark, cap);
+    // Two chevrons painted on the felt in front, pointing in.
+    const chev = new THREE.Shape();
+    chev.moveTo(0.12, 0);
+    chev.lineTo(-0.08, 0.2);
+    chev.lineTo(-0.16, 0.2);
+    chev.lineTo(0.04, 0);
+    chev.lineTo(-0.16, -0.2);
+    chev.lineTo(-0.08, -0.2);
+    chev.closePath();
+    const chevGeo = new THREE.ShapeGeometry(chev);
+    for (const x of [-0.5, -0.95]) {
+      const m = new THREE.Mesh(chevGeo, mats.lipLine);
+      m.scale.setScalar(1.5);
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(x, -p.half + 0.007, 0);
+      m.receiveShadow = true;
+      g.add(m);
+    }
     return g;
   }
 
   // A drain pipe in a rail, where a back-you-go door comes out.
-  function pipeMesh(hole, ex) {
+  function pipeMesh(hole, ex, mat = mats.pipe) {
     const t = hole.tiles[ex.tileOut];
     const y = feltOf(t, ex.x, ex.z) + 0.14;
     const g = new THREE.Group();
@@ -1686,15 +1732,12 @@ export function makeScene(renderer) {
     g.rotation.y = -Math.atan2(ex.dz, ex.dx);
     const tube = new THREE.Mesh(
       new THREE.CylinderGeometry(0.14, 0.14, 0.6, 14, 1, true),
-      mats.pipe,
+      mat,
     );
     tube.rotation.z = Math.PI / 2;
     tube.material.side = THREE.DoubleSide;
     tube.castShadow = true;
-    const rim = new THREE.Mesh(
-      new THREE.TorusGeometry(0.14, 0.02, 6, 16),
-      mats.pipe,
-    );
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.02, 6, 16), mat);
     rim.rotation.y = Math.PI / 2;
     rim.position.x = 0.3;
     const dark = new THREE.Mesh(new THREE.CircleGeometry(0.13, 14), mats.door);
