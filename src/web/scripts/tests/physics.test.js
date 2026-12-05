@@ -41,6 +41,7 @@ import {
   STRUCT_FRONT,
 } from "../course.js";
 import { daySeed } from "../daily.js";
+import { hash } from "../rng.js";
 import {
   CUP_R,
   BALL_R,
@@ -143,6 +144,37 @@ test("the power meter is a share of a full putt's roll on the flat", () => {
       Math.abs(roll(m) / full - m) < 0.02,
       `${m}: rolled ${(roll(m) / full).toFixed(3)} of a full putt`,
     );
+});
+
+// How putts roll on the first two generators' courses, pinned: a challenge
+// link replays its putts, so physics may only follow new data (a new
+// generator's keys), never change how old holes roll. Every hole of days
+// 1–3, putted from the tee three ways at three powers and two ticks, and
+// once more toward the cup from wherever it stopped.
+test("putts on the first two generators' courses roll as they did", () => {
+  const pins = { 1: 4133663269, 2: 2481855600 };
+  for (const gen of [1, 2]) {
+    const out = [];
+    const rec = (r) =>
+      out.push([r.result, r.x.toFixed(9), r.z.toFixed(9), r.ticks]);
+    for (let day = 1; day <= 3; day++)
+      for (const h of makeRound(daySeed(day), 9, 0, gen)) {
+        const [dx, dz] = h.tiles[0].outDir;
+        const a0 = Math.atan2(dz, dx);
+        for (const da of [-0.3, 0, 0.3])
+          for (const p of [0.3, 0.65, 1])
+            for (const k of [0, 137]) {
+              const tee = ballAt(h.tee.x, h.tee.z);
+              const r = simulate(h, tee, quantise(a0 + da, p), k);
+              rec(r);
+              if (r.result !== "rest") continue;
+              const a1 = Math.atan2(h.cup.z - r.z, h.cup.x - r.x);
+              const at = ballAt(r.x, r.z);
+              rec(simulate(h, at, quantise(a1, 0.55), k + r.ticks));
+            }
+      }
+    assert.equal(hash(JSON.stringify(out)), pins[gen], `generator ${gen}`);
+  }
 });
 
 test("a putt down the middle of a short lane drops", () => {

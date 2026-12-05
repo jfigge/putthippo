@@ -39,6 +39,7 @@ import {
 } from "../course.js";
 import {
   daySeed,
+  weekSeed,
   dayNumber,
   dayFromQuery,
   dayGen,
@@ -76,6 +77,17 @@ test("course #1 is the course #1 everyone played", () => {
 // and doors, slimmer rails, longer holes. Agreed with the owner that days
 // #1–#4's courses change, and their old links no longer replay.
 const PINNED_DAY1 = 2814117567;
+
+// The second generator's courses, and the tours, pinned the same way: a
+// change behind `gen >= 3` must leave every one of these alone. (Gen 2 lays
+// out shared Free play rounds, `g2`; the tours of weeks before the third.)
+test("the first two generators' courses and tours lay out as they did", () => {
+  const pin = (r) => hash(JSON.stringify(r, drop));
+  assert.equal(pin(makeRound(daySeed(1), 9, 0, 2)), 1287931435);
+  assert.equal(pin(makeRound(0xf00dcafe, 9, 0, 2)), 2020517013);
+  assert.equal(pin(makeRound(weekSeed(1), 18, 1, 1)), 3637158996);
+  assert.equal(pin(makeRound(weekSeed(3), 18, 1, 2)), 2638035970);
+});
 
 test("rng: integer arithmetic, so every engine agrees", () => {
   const r = mulberry32(42);
