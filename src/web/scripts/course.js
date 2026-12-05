@@ -40,8 +40,9 @@ import { TILE, STEP_H, WALL_R, BALL_R, WATER_SKIM } from "./constants.js";
 // jump, the lighthouse, the pirate ship's flag, and water that varies in
 // size and can be skimmed. The third lays out longer holes of more shapes,
 // leans away from what its round has had, and adds the camber, the belt,
-// the bowl and the volcano, the tunnel pipe and the roller coaster.
-export const GEN = 3;
+// the bowl and the volcano, the tunnel pipe and the roller coaster. The
+// fourth adds the yawning hippo, the loop-the-loop and the banked corner.
+export const GEN = 4;
 
 // ── Structures and bridges ───────────────────────────────────────────────────
 // A structure stands across a straight tile, rail to rail, so the only way
@@ -183,6 +184,43 @@ export const COASTER = {
   bulge: [3.4, 4.4], // how far out to the side it swings
   loop: { r: 1.0, span: 0.3 }, // the loop-the-loop: its radius, and its share of the ride
 };
+
+// ── The fourth generator's things ────────────────────────────────────────────
+// The yawning hippo: a structure with one door, its mouth, which leads on.
+// It yawns on a timetable, in ticks: open for `open`, shut for `shut`, the
+// jaw swinging over `swing` at each end of the yawn. Shut, the muzzle is a
+// bumper on the door's line (`half` either side of its middle, `r` thick),
+// so nothing reaches the door; open, the ball rolls in and is swallowed.
+export const HIPPO = {
+  open: [150, 230],
+  shut: [170, 280],
+  swing: 20,
+  half: 0.2,
+  r: 0.33,
+};
+// The loop-the-loop: a track that stands across a straight tile between
+// two low walls, in at a mouth in the near wall (`mouth` along the lane
+// from the tile's middle) to one side, up and over a loop of its own
+// radius, and out of a mouth in the far wall to the other side (`aside`
+// each). A ball stays on the track over the top only if it comes in fast
+// enough (physics.js): slower, it runs part way up and rolls back out.
+// Either way round: a ball coming back meets the far mouth the same.
+export const LOOP = {
+  r: [0.5, 0.7],
+  mouth: -0.9,
+  half: DOOR_W / 2,
+  aside: 0.36,
+  h: 0.5, // the walls' height: a ball in the air above them passes over
+};
+// The banked corner: the rail round a corner's outside is a quarter circle
+// from where the lane comes in to where it goes out, so a firm putt sweeps
+// round with it. Eight straight pieces; their ends by a table, not by
+// Math.cos, so every engine lays the same rail to the last bit.
+const ARC = [
+  1, 0.9807852804032304, 0.9238795325112867, 0.8314696123025452,
+  0.7071067811865476, 0.5555702330196022, 0.38268343236508984,
+  0.19509032201612833, 0,
+];
 
 // The lighthouse (second generator): a square stone base with one door,
 // on a harbour wall that closes the lane, and a striped tower. Whatever
@@ -410,7 +448,8 @@ export function makeHole(
     sands = [],
     waters = [],
     structures = [],
-    pipes = [];
+    pipes = [],
+    loops = [];
   let moving = 0;
 
   // One thing on tile t. (Each draws exactly what it always has: the first
@@ -506,6 +545,8 @@ export function makeHole(
   // to lean away from it as the round's memo leans away from the round's.
   const held = {};
   const third = gen >= 3 && {
+    gen,
+    loops,
     held,
     lay,
     layRollers,
@@ -609,6 +650,7 @@ export function makeHole(
   const faces = [
     ...structures.flatMap(structureFaces),
     ...pipes.flatMap(pipeFaces),
+    ...loops.flatMap(loopFaces),
   ];
   const turns = tiles.filter(
     (t) => t.inDir && t.outDir && !same(t.inDir, t.outDir),
@@ -620,6 +662,7 @@ export function makeHole(
     gates.length +
     waters.length +
     structures.length +
+    loops.length +
     tiles.filter((t) => t.rollers || t.moguls || t.belt || t.bowl).length +
     (blimp?.kind === "coaster" ? 1 : 0);
   const long = tiles.length >= (gen >= 3 ? 13 : 11);
@@ -652,6 +695,7 @@ export function makeHole(
   // out for a putt from the cup's own square.
   if (gen >= 2) hole.pin = true;
   if (gen >= 3) hole.pipes = pipes;
+  if (gen >= 4) hole.loops = loops;
   hole.scenery = scenery(r, hole, gen);
   if (memo) {
     if (style) bump(memo.styles, style);
@@ -819,7 +863,7 @@ function layThird(r, o, i, at) {
     r.chance(0.2 + 0.15 * d + (tier ? 0.1 : 0))
   ) {
     t.feature = "structure";
-    o.structures.push(makeStructure(r, tiles, i, 3, memo));
+    o.structures.push(makeStructure(r, tiles, i, o.gen, memo));
     return;
   }
   if (r.chance(tier ? 0.12 - 0.06 * d : 0.24 - 0.14 * d)) return;
@@ -844,6 +888,20 @@ function layThird(r, o, i, at) {
     ["volcano", 0.03, deep],
     // Few tiles qualify (outletFor): weighed up to be as common as before.
     ["pipe", 0.15, out > 0],
+    // The fourth generator's: one loop a hole, on a straight tile a putt
+    // can reach at pace (not just past a belt or a building); and a banked
+    // rail on a corner.
+    [
+      "loop",
+      0.045,
+      o.gen >= 4 &&
+        sp &&
+        d >= 0.2 &&
+        !o.loops.length &&
+        !prev.belt &&
+        prev.feature !== "structure",
+    ],
+    ["curve", 0.18, o.gen >= 4 && !sp && !t.ledge],
   ];
   const f = pickW(
     r,
@@ -862,7 +920,11 @@ function layThird(r, o, i, at) {
   else if (f === "belt") layBelt(r, t, d);
   else if (f === "bowl" || f === "volcano") layBowl(r, t, at, f, d);
   else if (f === "pipe") o.pipes.push(layPipe(r, tiles, i, out));
-  else o.lay(f, t, at, cross, sp);
+  else if (f === "loop") o.loops.push(layLoop(r, t, i));
+  else if (f === "curve") {
+    t.feature = "curve";
+    t.curve = { n: ARC.length - 1 };
+  } else o.lay(f, t, at, cross, sp);
   if ((f === "sand" || f === "gate") && r.chance(0.15 + 0.15 * d))
     pairUp(r, o, f, t, at);
 }
@@ -945,6 +1007,89 @@ function layBowl(r, t, at, kind, d) {
     r: br,
     depth: r.range(BOWL.depth[0], BOWL.depth[1] + 0.1 * d),
   };
+}
+
+// A loop-the-loop on tile i: its radius, and which side its near mouth is
+// (−side) and its far one (+side).
+function layLoop(r, t, i) {
+  t.feature = "loop";
+  return {
+    tile: i,
+    x: t.cx,
+    z: t.cz,
+    dir: t.inDir,
+    cross: right(t.inDir),
+    r: r.range(...LOOP.r),
+    side: r.chance(0.5) ? 1 : -1,
+  };
+}
+
+// A loop's two walls, rail to rail, each with its mouth: low, so a ball in
+// the air passes over them.
+function loopFaces(l) {
+  const out = [];
+  for (const s of [-1, 1]) {
+    const a = -s * LOOP.mouth,
+      c = s * l.side * LOOP.aside;
+    for (const [c0, c1] of [
+      [-HALF, c - LOOP.half],
+      [c + LOOP.half, HALF],
+    ])
+      out.push({
+        ax: l.x + l.dir[0] * a + l.cross[0] * c0,
+        az: l.z + l.dir[1] * a + l.cross[1] * c0,
+        bx: l.x + l.dir[0] * a + l.cross[0] * c1,
+        bz: l.z + l.dir[1] * a + l.cross[1] * c1,
+        r: FACE_R,
+        tile: l.tile,
+        h: LOOP.h,
+      });
+  }
+  return out;
+}
+
+// Where a loop's track is at f (0 its near mouth … 1 its far one), from the
+// loop's middle: along the lane (a), across it (c) and above the felt (y);
+// and which way is up off the track there (na, ny), toward the loop's
+// middle. Flat in from the mouth, once round the loop (easing across from
+// one side to the other, so the way out clears the way in), and flat out.
+export function loopTrack(l, f) {
+  const M = -LOOP.mouth,
+    R = l.r,
+    round = 2 * Math.PI * R;
+  const d = Math.max(0, Math.min(1, f)) * (2 * M + round);
+  const side = l.side * LOOP.aside;
+  if (d <= M) return { a: d - M, c: -side, y: 0, na: 0, ny: 1 };
+  if (d >= M + round) return { a: d - M - round, c: side, y: 0, na: 0, ny: 1 };
+  const th = (d - M) / R;
+  // Across by a smooth step, so the rails leave and meet the straights
+  // without a kink.
+  const u = th / (2 * Math.PI);
+  return {
+    a: R * Math.sin(th),
+    c: side * (2 * u * u * (3 - 2 * u) - 1),
+    y: R * (1 - Math.cos(th)),
+    na: -Math.sin(th),
+    ny: Math.cos(th),
+  };
+}
+// How far along its track (f) a ball that went in a loop is, `u` of the way
+// through its time inside (0…1): right round, or up to `peak` and back.
+// Only the picture: the ball is given back by physics.js (emerge).
+export function loopRide(exit, u) {
+  const f = exit.ok ? u : exit.peak * Math.sin(Math.PI * u);
+  return exit.s > 0 ? f : 1 - f;
+}
+
+// A hippo's jaw at tick k: how wide it gapes, 0…1, and whether a ball can
+// get in (more than half open).
+export function jawAt(j, k) {
+  const P = j.open + j.shut;
+  let p = (k + j.phase) % P;
+  if (p < 0) p += P;
+  const gape =
+    p < j.open ? Math.min(1, p / HIPPO.swing, (j.open - p) / HIPPO.swing) : 0;
+  return { gape, open: gape > 0.5 };
 }
 
 // Where a pipe from tile i comes out: the first straight, clear tile 2 to 4
@@ -1307,10 +1452,13 @@ function makeStructure(r, tiles, i, gen = 1, memo) {
     gen >= 3
       ? pickW(
           r,
-          [...new Set(kinds), "lighthouse"].map((k) => [
-            k,
-            (k === "windmill" ? 2 : 1) * 0.5 ** (memo.kinds[k] || 0),
-          ]),
+          [...new Set(kinds), "lighthouse", ...(gen >= 4 ? ["hippo"] : [])].map(
+            (k) => [
+              k,
+              (k === "windmill" ? 2 : k === "hippo" ? 1.5 : 1) *
+                0.5 ** (memo.kinds[k] || 0),
+            ],
+          ),
         )
       : r.pick(gen >= 2 ? [...kinds, "lighthouse"] : kinds);
   if (kind === "lighthouse") {
@@ -1330,6 +1478,20 @@ function makeStructure(r, tiles, i, gen = 1, memo) {
         phase: r.range(0, Math.PI * 2),
       },
       doors: [{ c: 0, exit: { kind: "lamp", ticks: L.climb } }],
+    };
+  }
+  if (kind === "hippo") {
+    const open = r.int(...HIPPO.open),
+      shut = r.int(...HIPPO.shut);
+    return {
+      kind,
+      tile: i,
+      x: t.cx,
+      z: t.cz,
+      dir,
+      cross,
+      jaw: { open, shut, phase: r.int(0, open + shut - 1) },
+      doors: [{ c: 0, exit: { kind: "onward", c: 0, ticks: r.int(60, 100) } }],
     };
   }
   if (kind === "ship") {
@@ -1505,6 +1667,26 @@ function bridgeRails(t, i) {
 function railsOf(tiles) {
   const walls = [];
   tiles.forEach((t, i) => {
+    if (t.curve) {
+      // A banked corner: one curved rail for the two outside ones, a
+      // quarter circle about the corner's inside, from the end of the rail
+      // the lane came in along to the start of the one it goes out by.
+      const [ix, iz] = t.inDir,
+        [ox, oz] = t.outDir;
+      const cx = t.cx + (ox - ix) * HALF,
+        cz = t.cz + (oz - iz) * HALF;
+      const n = t.curve.n;
+      const P = (k) => [
+        cx + TILE * (ix * ARC[n - k] - ox * ARC[k]),
+        cz + TILE * (iz * ARC[n - k] - oz * ARC[k]),
+      ];
+      for (let k = 0; k < n; k++) {
+        const [ax, az] = P(k),
+          [bx, bz] = P(k + 1);
+        walls.push({ ax, az, bx, bz, r: WALL_R, tile: i, arc: true });
+      }
+      return;
+    }
     for (const d of DIRS) {
       if (
         (t.inDir && same(d, [-t.inDir[0], -t.inDir[1]])) ||

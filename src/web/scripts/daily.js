@@ -65,12 +65,19 @@ export const weekSeed = (w) => hash(`putthippo-weekly-${w}`);
 // tour changed); days #1–#6 and week #0 keep the first. The second lays out
 // only Free play rounds shared before it (share.js, sF00DCAFEg2).
 // Free play takes the newest.
+// The fourth — the yawning hippo, the loop-the-loop and the banked corner —
+// starts on Monday 14 December 2026 (day #17, week #3), days ahead of its
+// release, so no course anyone has played moves.
 export const GEN2_DAY = 17;
 export const GEN2_WEEK = 3;
 export const GEN3_DAY = 7;
 export const GEN3_WEEK = 1;
-export const dayGen = (day) => (day >= GEN3_DAY ? 3 : day >= GEN2_DAY ? 2 : 1);
-export const weekGen = (w) => (w >= GEN3_WEEK ? 3 : w >= GEN2_WEEK ? 2 : 1);
+export const GEN4_DAY = 17;
+export const GEN4_WEEK = 3;
+export const dayGen = (day) =>
+  day >= GEN4_DAY ? 4 : day >= GEN3_DAY ? 3 : day >= GEN2_DAY ? 2 : 1;
+export const weekGen = (w) =>
+  w >= GEN4_WEEK ? 4 : w >= GEN3_WEEK ? 3 : w >= GEN2_WEEK ? 2 : 1;
 
 // A dev build may be asked for another day's course (make web DAY=n), to see
 // it before players do. A built game ignores the request.

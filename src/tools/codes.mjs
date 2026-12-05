@@ -61,6 +61,9 @@ const OBSTACLES = [
   ["Volcano", (h) => h.tiles.some((t) => t.bowl?.kind === "volcano")],
   ["Tunnel pipe", (h) => h.pipes?.length > 0],
   ["Roller coaster", (h) => h.blimp?.kind === "coaster"],
+  ["Yawning hippo", (h) => kind(h, "hippo")],
+  ["Loop-the-loop", (h) => h.loops?.length > 0],
+  ["Banked corner", (h) => h.tiles.some((t) => t.curve)],
 ];
 const kind = (h, k) => h.structures.some((s) => s.kind === k);
 

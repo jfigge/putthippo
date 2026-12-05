@@ -76,6 +76,9 @@ import {
   beltAt,
   flagAt,
   lampAngle,
+  jawAt,
+  HIPPO,
+  LOOP,
   DOOR_W,
   STRUCT_FRONT,
   STRUCT_BACK,
@@ -240,6 +243,21 @@ function* gates(hole, k) {
     };
   }
   for (const st of hole.structures || []) {
+    // A hippo's muzzle, shut: a bumper on its door's line, thick enough
+    // that nothing reaches the door behind it.
+    if (st.jaw && !jawAt(st.jaw, k).open) {
+      const a = STRUCT_FRONT,
+        h = HIPPO.half;
+      yield {
+        ax: st.x + st.dir[0] * a - st.cross[0] * h,
+        az: st.z + st.dir[1] * a - st.cross[1] * h,
+        bx: st.x + st.dir[0] * a + st.cross[0] * h,
+        bz: st.z + st.dir[1] * a + st.cross[1] * h,
+        r: HIPPO.r,
+        kind: "hippo",
+        e: E_BUMPER,
+      };
+    }
     // A windmill's sail, down across its middle door.
     if (!st.blades || !sailDown(st.blades, k, DT)) continue;
     const a = STRUCT_FRONT - 0.14,
@@ -541,6 +559,7 @@ function move(putt) {
     enterDoor(putt) ||
     enterPipe(putt) ||
     enterVolcano(putt) ||
+    enterLoop(putt) ||
     board(putt, k)
   ) {
     putt.ticks++;
@@ -760,7 +779,7 @@ function enterDoor(putt) {
       putt.x = st.x + st.dir[0] * (STRUCT_FRONT + 0.3) + st.cross[0] * d.c;
       putt.z = st.z + st.dir[1] * (STRUCT_FRONT + 0.3) + st.cross[1] * d.c;
       putt.vx = putt.vz = 0;
-      putt.hits.push("in");
+      putt.hits.push(st.jaw ? "gulp" : "in");
       return true;
     }
   }
@@ -814,6 +833,57 @@ function enterVolcano(putt) {
   putt.vx = putt.vz = 0;
   putt.hits.push("in");
   return true;
+}
+
+// Into a loop-the-loop's mouth (fourth generator), going on or coming back:
+// as through a door. Over the top the track must still press on the ball,
+// which takes speed² ≥ 5 × G × the loop's radius at the bottom (G to hold
+// it at the top, and 4 to have climbed there); slower, it runs part way up
+// and rolls back out of the mouth it went in by.
+function enterLoop(putt) {
+  for (const l of putt.hole.loops || []) {
+    const fwd = putt.vx * l.dir[0] + putt.vz * l.dir[1];
+    if (fwd === 0) continue;
+    const s = fwd > 0 ? 1 : -1;
+    const rx = putt.x - l.x,
+      rz = putt.z - l.z;
+    // Past the mouth it is heading for, and inside it.
+    const deep = s * (rx * l.dir[0] + rz * l.dir[1]) - LOOP.mouth;
+    if (deep < -BALL_R * 0.25 || deep > 0.5) continue;
+    const mid = -s * l.side * LOOP.aside;
+    const c = rx * l.cross[0] + rz * l.cross[1];
+    if (Math.abs(c - mid) > LOOP.half - FACE_R) continue;
+    const v = s * fwd;
+    const ok = v * v >= 5 * G * l.r;
+    const round = 2 * Math.PI * l.r,
+      len = round - 2 * LOOP.mouth;
+    // How far up it gets, as an angle round the loop (never over the top),
+    // and so how far along the track.
+    const up = Math.acos(Math.max(-0.6, 1 - (v * v) / (2 * G * l.r)));
+    const ticks = ok
+      ? Math.max(30, Math.min(110, Math.round((len / (0.7 * v)) * 120)))
+      : Math.max(30, Math.min(150, Math.round(((2.4 * v) / G) * 120) + 20));
+    putt.tunnel = {
+      st: null,
+      exit: {
+        kind: "loop",
+        l,
+        s,
+        ok,
+        ticks,
+        peak: (-LOOP.mouth + l.r * up) / len,
+      },
+      left: ticks,
+      speed: v,
+      k: putt.k + putt.ticks,
+    };
+    putt.x = l.x + l.dir[0] * s * LOOP.mouth + l.cross[0] * mid;
+    putt.z = l.z + l.dir[1] * s * LOOP.mouth + l.cross[1] * mid;
+    putt.vx = putt.vz = 0;
+    putt.hits.push("loop");
+    return true;
+  }
+  return false;
 }
 
 // Out of the exit the door leads to: the back wall, onwards, or a pipe in
@@ -877,6 +947,21 @@ function emerge(putt) {
     putt.vx = Math.cos(th) * vh;
     putt.vz = Math.sin(th) * vh;
     putt.hits.push("erupt");
+    return;
+  }
+  if (exit.kind === "loop") {
+    // Round and out of the far mouth, on the way it was going; or back out
+    // of the one it went in by.
+    const { l, s, ok } = exit;
+    const way = ok ? s : -s;
+    const a = way * (-LOOP.mouth + FACE_R + BALL_R + 0.06),
+      c = way * l.side * LOOP.aside;
+    const pace = ok ? v : Math.max(1.5, speed * 0.6);
+    putt.x = l.x + l.dir[0] * a + l.cross[0] * c;
+    putt.z = l.z + l.dir[1] * a + l.cross[1] * c;
+    putt.vx = l.dir[0] * way * pace;
+    putt.vz = l.dir[1] * way * pace;
+    putt.hits.push(ok ? "looped" : "rollback");
     return;
   }
   if (exit.kind === "under") {

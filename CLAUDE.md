@@ -68,6 +68,14 @@ Rules that follow:
   `tests/physics.test.js` pins how putts roll on every generator's
   courses (the third's since course #7, its first, was played), and
   `course.test.js` their layouts.
+- The fourth generator (`GEN4_DAY` 17, `GEN4_WEEK` 3: Monday 14 December
+  2026) brought the yawning hippo (a structure of `kind: "hippo"` whose
+  `jaw` is a timetable, `jawAt`: shut, a bumper before its door), the
+  loop-the-loop (`hole.loops`; a `tunnel` whose exit is `kind: "loop"`,
+  round if speed² ≥ 5 G r, else back out) and the banked corner (a tile's
+  `curve`: its two outside rails are one arc, `arc: true`, from a table,
+  not Math.cos). Its layouts are tested but not pinned; pin a course's
+  hash and its putts once its first course (#17) has been played.
 
 ## Layout and modules
 `src/web/scripts/`:

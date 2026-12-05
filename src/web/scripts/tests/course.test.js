@@ -41,6 +41,11 @@ import {
   BELT,
   trackAt,
   trackFrame,
+  jawAt,
+  loopTrack,
+  LOOP,
+  HIPPO,
+  GEN,
 } from "../course.js";
 import {
   daySeed,
@@ -53,6 +58,8 @@ import {
   GEN2_WEEK,
   GEN3_DAY,
   GEN3_WEEK,
+  GEN4_DAY,
+  GEN4_WEEK,
 } from "../daily.js";
 import { hash, mulberry32 } from "../rng.js";
 import { TILE, BALL_R, STEP_H } from "../constants.js";
@@ -406,9 +413,13 @@ test("a day keeps the generator it was first laid out by", () => {
   }
   // The third overtook the second before it reached a day or a week.
   assert.ok(GEN3_DAY < GEN2_DAY && GEN3_WEEK < GEN2_WEEK);
-  for (const day of [GEN3_DAY, GEN2_DAY, 400]) assert.equal(dayGen(day), 3);
+  for (const day of [GEN3_DAY, GEN4_DAY - 1]) assert.equal(dayGen(day), 3);
   assert.equal(weekGen(GEN3_WEEK - 1), 1);
-  for (const w of [GEN3_WEEK, GEN2_WEEK, 60]) assert.equal(weekGen(w), 3);
+  for (const w of [GEN3_WEEK, GEN4_WEEK - 1]) assert.equal(weekGen(w), 3);
+  // The fourth, from its own Monday on.
+  assert.equal(GEN, 4);
+  for (const day of [GEN4_DAY, 400]) assert.equal(dayGen(day), 4);
+  for (const w of [GEN4_WEEK, 60]) assert.equal(weekGen(w), 4);
   // A new generator moves days already laid out, which is why it waits.
   assert.ok(
     !same(makeRound(daySeed(1), 9, 0, 1), makeRound(daySeed(1), 9, 0, 2)),
@@ -907,4 +918,111 @@ test("a roller coaster runs its track from the station to the far side", () => {
       assert.deepEqual([a.x, a.y, a.z, a.leg], [c.x, c.y, c.z, c.leg]);
     }
   assert.ok(n > 15);
+});
+
+// ── The fourth generator ─────────────────────────────────────────────────────
+
+const fourth = (from = GEN4_DAY, to = GEN4_DAY + 59) => {
+  const out = [];
+  for (let day = from; day <= to; day++)
+    out.push(makeRound(daySeed(day), 9, 0, 4));
+  return out;
+};
+const corner = (t) =>
+  t.inDir &&
+  t.outDir &&
+  (t.inDir[0] !== t.outDir[0] || t.inDir[1] !== t.outDir[1]);
+
+test("the fourth generator brings the hippo, the loop and the banked corner; the third has none", () => {
+  for (const h of third().flat()) {
+    assert.equal(h.loops, undefined);
+    assert.ok(!h.tiles.some((t) => t.curve));
+    assert.ok(!h.structures.some((s) => s.kind === "hippo"));
+    assert.ok(!h.walls.some((w) => w.arc));
+  }
+  const holes = fourth().flat();
+  const n = (see) => holes.filter(see).length;
+  const hippos = n((h) => h.structures.some((s) => s.kind === "hippo")),
+    loops = n((h) => h.loops.length),
+    curves = n((h) => h.tiles.some((t) => t.curve));
+  assert.ok(hippos > 15 && loops > 25 && curves > 100, [hippos, loops, curves]);
+  // Now and then, not everywhere: at most one loop a hole.
+  assert.ok(loops < holes.length / 5 && hippos < holes.length / 6);
+  for (const h of holes) assert.ok(h.loops.length <= 1);
+});
+
+test("a banked corner: one curved rail from the rail in to the rail out", () => {
+  let seen = 0;
+  for (const h of fourth(GEN4_DAY, GEN4_DAY + 20).flat())
+    h.tiles.forEach((t, i) => {
+      if (!t.curve) return;
+      seen++;
+      assert.ok(corner(t) && t.feature === "curve");
+      const arc = h.walls.filter((w) => w.tile === i);
+      assert.equal(arc.length, 8, "nothing but the curve on its tile");
+      // A quarter circle, a tile's width, about the corner's inside.
+      const cx = t.cx + (t.outDir[0] - t.inDir[0]) * (TILE / 2),
+        cz = t.cz + (t.outDir[1] - t.inDir[1]) * (TILE / 2);
+      arc.forEach((w, k) => {
+        for (const [x, z] of [
+          [w.ax, w.az],
+          [w.bx, w.bz],
+        ])
+          assert.ok(Math.abs(Math.hypot(x - cx, z - cz) - TILE) < 1e-9);
+        if (k) assert.deepEqual([w.ax, w.az], [arc[k - 1].bx, arc[k - 1].bz]);
+      });
+      // From the outside end of the edge it comes in by to that of the edge
+      // it goes out by: where the neighbours' rails end.
+      assert.deepEqual(
+        [arc[0].ax, arc[0].az],
+        [cx - t.outDir[0] * TILE, cz - t.outDir[1] * TILE],
+      );
+      assert.deepEqual(
+        [arc[7].bx, arc[7].bz],
+        [cx + t.inDir[0] * TILE, cz + t.inDir[1] * TILE],
+      );
+    });
+  assert.ok(seen > 20, `${seen} banked corners`);
+});
+
+test("a loop: two low walls rail to rail, a mouth in each, on opposite sides", () => {
+  let seen = 0;
+  for (const h of fourth().flat())
+    for (const l of h.loops) {
+      seen++;
+      const t = h.tiles[l.tile];
+      assert.ok(!corner(t) && t.feature === "loop");
+      assert.ok(l.r >= LOOP.r[0] && l.r <= LOOP.r[1]);
+      const mine = h.faces.filter((f) => f.tile === l.tile && f.h === LOOP.h);
+      assert.equal(mine.length, 4);
+      // The track runs mouth to mouth, flat at both, twice the radius high.
+      const [a, top, b] = [0, 0.5, 1].map((f) => loopTrack(l, f));
+      assert.deepEqual([a.a, a.y, b.y], [LOOP.mouth, 0, 0]);
+      assert.ok(Math.abs(b.a + LOOP.mouth) < 1e-9);
+      assert.equal(a.c, -b.c);
+      assert.ok(Math.abs(top.y - 2 * l.r) < 1e-9 && Math.abs(top.c) < 1e-9);
+    }
+  assert.ok(seen > 25, `${seen} loops`);
+});
+
+test("a hippo yawns on a timetable: open a while, shut a while, over and over", () => {
+  const st = fourth()
+    .flat()
+    .flatMap((h) => h.structures)
+    .find((s) => s.kind === "hippo");
+  const j = st.jaw,
+    P = j.open + j.shut;
+  assert.ok(j.open >= HIPPO.open[0] && j.shut <= HIPPO.shut[1]);
+  assert.deepEqual(st.doors, [
+    { c: 0, exit: { kind: "onward", c: 0, ticks: st.doors[0].exit.ticks } },
+  ]);
+  let open = 0;
+  for (let k = 0; k < P; k++) {
+    const now = jawAt(j, k);
+    assert.deepEqual(now, jawAt(j, k + P), "it comes round again");
+    assert.ok(now.gape >= 0 && now.gape <= 1);
+    open += now.open;
+  }
+  // Open to a ball for the yawn, less the swing at each end of it.
+  assert.equal(open, j.open - HIPPO.swing - 1);
 });

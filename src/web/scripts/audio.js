@@ -175,6 +175,18 @@ export const sfx = {
     tone(70, 0.5, { type: "sine", vol: 0.4, slide: 0.6 });
     noise(0.3, { vol: 0.2, freq: 1200, q: 1, sweep: 1.5, delay: 0.05 });
   },
+  // Off a hippo's shut muzzle: a soft, low bonk.
+  hippo: () => tone(140, 0.16, { type: "sine", vol: 0.4, slide: 0.7 }),
+  // Down a hippo's throat: a gulp, falling then rising.
+  gulp: () => {
+    tone(260, 0.1, { type: "sine", vol: 0.35, slide: 0.5 });
+    tone(150, 0.14, { type: "sine", vol: 0.35, slide: 2.4, delay: 0.1 });
+  },
+  // Into a loop-the-loop: a rising whirr round the track; out of it, a
+  // bright ting; back out of the mouth it went in by, a falling one.
+  loop: () => noise(0.5, { vol: 0.14, freq: 500, q: 2, sweep: 3 }),
+  looped: () => tone(880, 0.14, { type: "triangle", vol: 0.22, slide: 1.3 }),
+  rollback: () => tone(330, 0.2, { type: "triangle", vol: 0.2, slide: 0.6 }),
   // Out of a tunnel pipe: a hollow gulp, rising.
   spout: () => {
     tone(200, 0.16, { type: "sine", vol: 0.3, slide: 2.2 });

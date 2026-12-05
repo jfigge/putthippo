@@ -57,6 +57,9 @@ import {
   flagAt,
   lampAngle,
   BOWL,
+  jawAt,
+  loopTrack,
+  LOOP,
 } from "./course.js";
 import { mulberry32 } from "./rng.js";
 
@@ -273,6 +276,14 @@ export function makeScene(renderer) {
       flatShading: true,
     }),
     hippoDark: new THREE.MeshLambertMaterial({ color: 0x5d5d82 }),
+    // The fourth generator's: the yawning hippo's mud bank, its gums and
+    // the dark of its throat.
+    mud: new THREE.MeshLambertMaterial({ color: 0x6b4a2f, flatShading: true }),
+    gum: new THREE.MeshLambertMaterial({ color: 0xe08a9a }),
+    throat: new THREE.MeshLambertMaterial({
+      color: 0x7a2030,
+      emissive: 0x2a0810,
+    }),
     // The third generator's: a bowl's white lip, a volcano's crater rock,
     // the coaster's red rails, and the lava a volcano throws.
     lipLine: new THREE.MeshLambertMaterial({ color: 0xf4f1e6 }),
@@ -299,6 +310,7 @@ export function makeScene(renderer) {
     lamps: [],
     pin: [],
     belts: [],
+    jaws: [],
   };
   let blockers = []; // what may fade when it is in the way (occlude)
   let lows = []; // and what may only down the sights: rails, bumpers, gates
@@ -337,6 +349,7 @@ export function makeScene(renderer) {
       lamps: [],
       pin: [],
       belts: [],
+      jaws: [],
     };
     blockers = [];
     lows = [];
@@ -359,6 +372,12 @@ export function makeScene(renderer) {
       if (t.belt) group.add(beltMesh(t));
       if (t.bowl) group.add(bowlMarks(t));
     });
+    hole.tiles.forEach((t, i) => t.curve && group.add(curveBed(hole, t, i)));
+    for (const l of hole.loops || []) {
+      const m = loopMesh(hole, l);
+      group.add(m);
+      blockers.push(m);
+    }
     for (const p of hole.pipes || []) {
       const m = culvert(hole, p);
       group.add(m, pipeMesh(hole, p.exit, mats.tunnel));
@@ -877,6 +896,8 @@ export function makeScene(renderer) {
         x.rotation.x = s * 0.88;
         g.add(x);
       }
+    } else if (st.kind === "hippo") {
+      hippoParts(g, st, walls);
     } else if (st.kind === "ship") {
       shipParts(g, D, W, fx, bx, hole, st);
     } else if (st.kind === "lighthouse") {
@@ -916,6 +937,125 @@ export function makeScene(renderer) {
       live.sails.push({ st, hub });
     }
     return g;
+  }
+
+  // The yawning hippo: a mud bank rail to rail, and the hippo wallowing in
+  // it with its head out over the door, which is its mouth. Its upper jaw
+  // swings on the hole's clock (animate): shut, the muzzle lies on the felt
+  // where physics.js has a bumper; open, the way in shows.
+  function hippoParts(g, st, walls) {
+    walls(0.5, 0.44, true, mats.mud, mats.throat, mats.hippoDark);
+    const F = STRUCT_FRONT;
+    const blob = (r, sx, sy, sz, mat, x, y, z) => {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 9), mat);
+      m.scale.set(sx, sy, sz);
+      m.position.set(x, y, z);
+      m.castShadow = true;
+      return m;
+    };
+    g.add(blob(1, 1, 0.62, 0.85, mats.hippo, 0.25, 0.62, 0)); // its back
+    g.add(blob(0.5, 1, 0.8, 1.05, mats.hippo, F + 0.05, 0.82, 0)); // its head
+    for (const z of [-0.32, 0.32]) {
+      g.add(blob(0.11, 1, 1, 1, mats.hippoDark, F + 0.2, 1.24, z));
+      g.add(blob(0.06, 1, 1, 1, mats.cup, F - 0.26, 1.06, z * 0.85));
+    }
+    // The lower jaw lies on the felt; the ball rolls in over it.
+    g.add(blob(0.34, 1, 0.08, 1.2, mats.gum, F - 0.12, 0.004, 0));
+    const jaw = new THREE.Group();
+    jaw.position.set(F + 0.08, 0.6, 0);
+    jaw.add(blob(0.34, 1, 0.75, 1.25, mats.hippo, -0.2, -0.27, 0));
+    jaw.add(blob(0.3, 1, 0.1, 1.15, mats.gum, -0.2, -0.5, 0));
+    for (const z of [-0.15, 0.15]) {
+      jaw.add(blob(0.045, 1, 1, 1, mats.hippoDark, -0.44, -0.1, z));
+      const tooth = box(0.06, 0.12, 0.06, mats.lipLine, -0.42, -0.52, z * 1.2);
+      jaw.add(tooth);
+    }
+    g.add(jaw);
+    live.jaws.push({ st, jaw });
+  }
+
+  // A loop-the-loop (course.js LOOP): two low board walls rail to rail,
+  // each with its mouth, and between them the track, two red rails on
+  // steel ties, in at one mouth, up and over, and out of the other; a frame
+  // over the top holds it up.
+  function loopMesh(hole, l) {
+    const t = hole.tiles[l.tile];
+    const g = laneFrame(l.x, t.level * STEP_H, l.z, l.dir);
+    for (const s of [-1, 1]) {
+      const a = -s * LOOP.mouth,
+        c = s * l.side * LOOP.aside;
+      for (const [c0, c1] of [
+        [-LANE_HALF, c - LOOP.half],
+        [c + LOOP.half, LANE_HALF],
+      ])
+        g.add(
+          box(0.08, LOOP.h, c1 - c0, mats.plank, a, LOOP.h / 2, (c0 + c1) / 2),
+        );
+      // A post each side of the mouth.
+      for (const e of [-1, 1])
+        g.add(
+          box(
+            0.1,
+            LOOP.h + 0.08,
+            0.1,
+            mats.post,
+            a,
+            (LOOP.h + 0.08) / 2,
+            c + e * (LOOP.half + 0.05),
+          ),
+        );
+    }
+    const N = 96;
+    const at = Array.from({ length: N + 1 }, (_, i) => loopTrack(l, i / N));
+    for (const off of [-0.11, 0.11]) {
+      const rail = new THREE.Mesh(
+        new THREE.TubeGeometry(
+          new THREE.CatmullRomCurve3(
+            at.map((p) => new THREE.Vector3(p.a, p.y + 0.03, p.c + off)),
+          ),
+          N,
+          0.025,
+          6,
+        ),
+        mats.track,
+      );
+      rail.castShadow = true;
+      g.add(rail);
+    }
+    for (let i = 3; i < N; i += 6) {
+      const p = at[i];
+      const tie = box(0.05, 0.02, 0.3, mats.steel, p.a, p.y + 0.02, p.c);
+      tie.rotation.z = Math.atan2(-p.na, p.ny);
+      g.add(tie);
+    }
+    // The frame: a post each side of the loop and a bar over its top.
+    const top = 2 * l.r + 0.12,
+      wide = LOOP.aside + 0.42;
+    for (const s of [-1, 1])
+      g.add(box(0.08, top, 0.08, mats.steel, 0, top / 2, s * wide));
+    g.add(box(0.08, 0.08, wide * 2 + 0.08, mats.steel, 0, top, 0));
+    return g;
+  }
+
+  // A banked corner's bed: the corner the curved rail cuts off, raised and
+  // planted, so the lane reads as turning with its rail.
+  function curveBed(hole, t, i) {
+    const arc = hole.walls.filter((w) => w.arc && w.tile === i);
+    const shape = new THREE.Shape();
+    shape.moveTo(arc[0].ax, -arc[0].az);
+    for (const w of arc) shape.lineTo(w.bx, -w.bz);
+    shape.lineTo(
+      t.cx + (t.inDir[0] - t.outDir[0]) * (TILE / 2),
+      -(t.cz + (t.inDir[1] - t.outDir[1]) * (TILE / 2)),
+    );
+    const m = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(shape, { depth: 0.2, bevelEnabled: false }),
+      mats.tee,
+    );
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = t.level * STEP_H;
+    m.receiveShadow = true;
+    return m;
   }
 
   // A windmill sail (course.js SAILS), down its arm (−y) from the hub: a
@@ -2171,6 +2311,8 @@ export function makeScene(renderer) {
       tex.offset.x = -((speed * k * DT) / 0.6) % 1;
     for (const { st, hub } of live.sails)
       hub.rotation.x = sailAngle(st.blades, k, DT);
+    for (const { st, jaw } of live.jaws)
+      jaw.rotation.z = -jawAt(st.jaw, k).gape;
     for (const fl of live.flags) {
       const { jolly, h } = flagAt(fl.f, fl.seed, k);
       const y = fl.y0 + (fl.y1 - fl.y0) * h;

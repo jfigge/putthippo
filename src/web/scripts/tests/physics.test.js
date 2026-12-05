@@ -42,6 +42,8 @@ import {
   ERUPT,
   BELT,
   LANE_HALF,
+  jawAt,
+  LOOP,
 } from "../course.js";
 import { daySeed } from "../daily.js";
 import { hash } from "../rng.js";
@@ -55,6 +57,7 @@ import {
   DT,
   WATER_SKIM,
   STEP_H,
+  G,
 } from "../constants.js";
 
 // A straight lane of n tiles running north from (0, 0), no obstacles, the
@@ -1075,6 +1078,147 @@ test(
     const failed = [];
     for (let day = 7; day <= 9; day++)
       makeRound(daySeed(day), 9, 0, 3).forEach((h, i) => {
+        if (play(h) > MAX_STROKES) failed.push(`#${day} hole ${i + 1}`);
+      });
+    assert.ok(failed.length <= 1, `unplayable: ${failed.join(", ")}`);
+  },
+);
+
+// ── The fourth generator ─────────────────────────────────────────────────────
+
+function findGen4(pred) {
+  for (let day = 17; day <= 120; day++)
+    for (const h of makeRound(daySeed(day), 9, 0, 4)) {
+      const got = pred(h);
+      if (got) return { h, ...got };
+    }
+  throw new Error("none found");
+}
+// A putt rolled out, with everything it hit and where it was at each hit.
+function watch(h, ball, shot, k = 0) {
+  const pt = strike(h, ball, shot, k);
+  const hits = [],
+    at = {};
+  while (!pt.done) {
+    step(pt);
+    for (const hit of pt.hits) {
+      hits.push(hit);
+      at[hit] ??= { x: pt.x, z: pt.z, k: pt.k + pt.ticks };
+    }
+  }
+  return { pt, hits, at };
+}
+
+test("a hippo: shut, its muzzle turns the ball away; open, it swallows it and gives it back beyond", () => {
+  const { h, st } = findGen4((h) => {
+    const st = h.structures.find((s) => s.kind === "hippo");
+    return st && { st };
+  });
+  const along = (p) => (p.x - st.x) * st.dir[0] + (p.z - st.z) * st.dir[1];
+  const from = ballAt(
+    st.x + st.dir[0] * (STRUCT_FRONT - 1.6),
+    st.z + st.dir[1] * (STRUCT_FRONT - 1.6),
+  );
+  const shot = quantise(Math.atan2(st.dir[1], st.dir[0]), 0.4);
+  let eaten = 0,
+    turned = 0;
+  for (let k = 0; k < st.jaw.open + st.jaw.shut; k += 7) {
+    const { hits, at } = watch(h, from, shot, k);
+    if (hits.includes("gulp")) {
+      eaten++;
+      assert.ok(!hits.includes("hippo"), `k ${k}: in without a bump`);
+      assert.ok(
+        jawAt(st.jaw, at.gulp.k - 1).open,
+        `k ${k}: its mouth was open`,
+      );
+      assert.ok(along(at.out) > STRUCT_BACK, "out of the far side");
+    } else {
+      turned++;
+      assert.equal(hits[0], "hippo", `k ${k}: off its muzzle`);
+      // Never nearer the door than the muzzle is thick.
+      assert.ok(along(at.hippo) < STRUCT_FRONT - 0.3);
+    }
+  }
+  assert.ok(eaten > 5 && turned > 5, `${eaten} eaten, ${turned} turned away`);
+});
+
+test("a loop: fast enough and the ball goes round and on; too slow and it rolls back out", () => {
+  const { h, l } = findGen4((h) => h.loops[0] && { l: h.loops[0] });
+  const along = (p) => (p.x - l.x) * l.dir[0] + (p.z - l.z) * l.dir[1];
+  const across = (p) => (p.x - l.x) * l.cross[0] + (p.z - l.z) * l.cross[1];
+  const spot = (a, c) =>
+    ballAt(
+      l.x + l.dir[0] * a + l.cross[0] * c,
+      l.z + l.dir[1] * a + l.cross[1] * c,
+    );
+  const on = Math.atan2(l.dir[1], l.dir[0]);
+  const near = -l.side * LOOP.aside;
+  const tee = spot(LOOP.mouth - 1, near);
+  // What it takes: speed² ≥ 5 G r at the mouth.
+  assert.ok(Math.sqrt(5 * G * l.r) > 6 && Math.sqrt(5 * G * l.r) < 8);
+
+  const slow = watch(h, tee, quantise(on, 0.2));
+  assert.deepEqual(slow.hits.slice(0, 2), ["loop", "rollback"]);
+  assert.ok(along(slow.at.rollback) < LOOP.mouth, "back out of the near mouth");
+  assert.ok(Math.abs(across(slow.at.rollback) - near) < 1e-9);
+
+  const fast = watch(h, tee, quantise(on, 0.6));
+  assert.deepEqual(fast.hits.slice(0, 2), ["loop", "looped"]);
+  assert.ok(along(fast.at.looped) > -LOOP.mouth, "out of the far mouth");
+  assert.ok(Math.abs(across(fast.at.looped) + near) < 1e-9, "the other side");
+  assert.ok(fast.at.looped.k - fast.at.loop.k >= 30, "a while going round");
+
+  // Beside the mouth is wall.
+  const wide = watch(h, spot(LOOP.mouth - 1, -near), quantise(on, 0.6));
+  assert.ok(!wide.hits.includes("loop"));
+
+  // And coming back, it is a loop the other way.
+  const back = watch(
+    h,
+    spot(-LOOP.mouth + 1, -near),
+    quantise(on + Math.PI, 0.6),
+  );
+  assert.deepEqual(back.hits.slice(0, 2), ["loop", "looped"]);
+  assert.ok(along(back.at.looped) < LOOP.mouth);
+});
+
+test("a banked corner sweeps a firm putt round and on", () => {
+  const clear = (t) => !t.feature && !t.ramp && !t.bridge;
+  const { h, i } = findGen4((h) => {
+    const i = h.tiles.findIndex(
+      (t, k) => t.curve && clear(h.tiles[k - 1]) && clear(h.tiles[k + 1]),
+    );
+    return i > 0 && { i };
+  });
+  const t = h.tiles[i],
+    pv = h.tiles[i - 1];
+  const out = (p) => (p.x - t.cx) * t.outDir[0] + (p.z - t.cz) * t.outDir[1];
+  for (const off of [-1.2, 0, 1.2]) {
+    const from = ballAt(pv.cx - t.inDir[1] * off, pv.cz + t.inDir[0] * off);
+    const pt = strike(
+      h,
+      from,
+      quantise(Math.atan2(t.inDir[1], t.inDir[0]), 0.6),
+      0,
+    );
+    let far = -Infinity;
+    while (!pt.done) {
+      step(pt);
+      far = Math.max(far, out(pt));
+    }
+    // Straight at the corner, never aimed round it: onto the next tile.
+    assert.ok(far > TILE / 2 + 1, `off ${off}: got ${far.toFixed(2)} on`);
+    assert.ok(!penalty(pt.result));
+  }
+});
+
+test(
+  "every hole of three fourth-generator courses can be holed",
+  { timeout: 300000 },
+  () => {
+    const failed = [];
+    for (let day = 17; day <= 19; day++)
+      makeRound(daySeed(day), 9, 0, 4).forEach((h, i) => {
         if (play(h) > MAX_STROKES) failed.push(`#${day} hole ${i + 1}`);
       });
     assert.ok(failed.length <= 1, `unplayable: ${failed.join(", ")}`);

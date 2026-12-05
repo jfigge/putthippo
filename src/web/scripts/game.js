@@ -36,12 +36,21 @@ import {
   CUP_R,
   CUP_DEPTH,
   DT,
+  STEP_H,
   MAX_STROKES,
   HOLES_DAILY,
   GHOST_COLOR,
   PLAYER_COLORS,
 } from "./constants.js";
-import { makeRound, heightAt, tileAt, blimpAt, GEN } from "./course.js";
+import {
+  makeRound,
+  heightAt,
+  tileAt,
+  blimpAt,
+  loopTrack,
+  loopRide,
+  GEN,
+} from "./course.js";
 import {
   strike,
   step,
@@ -1588,6 +1597,10 @@ export function boot({ createRenderer, w = window }) {
       msg("Down the pipe!", "and out further on", 1300, true);
     if (hits.includes("erupt"))
       msg("Eruption!", "it goes where it likes", 1300, true);
+    if (hits.includes("gulp")) msg("Gulp!", "down the hatch", 1200, true);
+    if (hits.includes("looped")) msg("Loop the loop!", "", 1100, true);
+    if (hits.includes("rollback"))
+      msg("Not fast enough!", "the loop wants a firm putt", 1500);
   }
 
   function tick() {
@@ -1676,6 +1689,23 @@ export function boot({ createRenderer, w = window }) {
       return;
     }
     u0.sunk = false;
+    // Round a loop-the-loop it is in plain sight, on the track (the
+    // physics only gives it back at the end: course.js loopRide).
+    const lp = p?.tunnel?.exit.kind === "loop" && p.tunnel.exit;
+    if (lp) {
+      const l = lp.l;
+      const at = loopTrack(l, loopRide(lp, 1 - p.tunnel.left / lp.ticks));
+      const lift = BALL_R + 0.05;
+      const a = at.a + at.na * lift;
+      mesh.visible = true;
+      mesh.position.set(
+        l.x + l.dir[0] * a + l.cross[0] * at.c,
+        G.hole.tiles[l.tile].level * STEP_H + at.y + at.ny * lift,
+        l.z + l.dir[1] * a + l.cross[1] * at.c,
+      );
+      u0.y = mesh.position.y;
+      return;
+    }
     // Out of sight inside a windmill, house or barn.
     mesh.visible = !p?.tunnel;
     const x = p ? p.x : b.x,
