@@ -6,6 +6,8 @@ into that version's section, and hippoherd.com shows every version from 1.0.0.
 
 ## Unreleased
 
+## 1.1.2 — 2026-12-04
+
 - New from course #17 and tour #3 (Monday 14 December): the yawning hippo, which swallows a ball when its mouth is open and bumps it away when shut
 - New from course #17 and tour #3: the loop-the-loop, which wants a firm putt to go round and rolls a soft one back out
 - Rooms: every player needs this version, since Free play courses now have the new obstacles
