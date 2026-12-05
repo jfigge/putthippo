@@ -70,14 +70,11 @@ Rules that follow:
   `course.test.js` their layouts.
 - The fourth generator (`GEN4_DAY` 17, `GEN4_WEEK` 3: Monday 14 December
   2026) brought the yawning hippo (a structure of `kind: "hippo"` whose
-  `jaw` is a timetable, `jawAt`: shut, a bumper before its door), the
+  `jaw` is a timetable, `jawAt`: shut, a bumper before its door) and the
   loop-the-loop (`hole.loops`; a `tunnel` whose exit is `kind: "loop"`,
-  round if speed² ≥ 5 G r, else back out) and the banked corner (a square
-  corner tile's `bank`: level out to the quarter circle between its outside
-  corners, then up to twice a rail's height in the far one, `bankAt`,
-  through `heightAt` and `slopeAt` as a camber's does).
-  Its layouts are tested but not pinned; pin a course's hash and its putts
-  once its first course (#17) has been played.
+  round if speed² ≥ 5 G r, else back out). Its layouts are tested but not
+  pinned; pin a course's hash and its putts once its first course (#17)
+  has been played.
 
 ## Layout and modules
 `src/web/scripts/`:

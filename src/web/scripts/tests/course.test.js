@@ -62,7 +62,7 @@ import {
   GEN4_WEEK,
 } from "../daily.js";
 import { hash, mulberry32 } from "../rng.js";
-import { TILE, BALL_R, STEP_H, WALL_H } from "../constants.js";
+import { TILE, BALL_R, STEP_H } from "../constants.js";
 
 test("the generator is pure: the same seed, the same hole", () => {
   const a = JSON.stringify(makeRound(daySeed(3), 9), drop);
@@ -933,73 +933,19 @@ const corner = (t) =>
   t.outDir &&
   (t.inDir[0] !== t.outDir[0] || t.inDir[1] !== t.outDir[1]);
 
-test("the fourth generator brings the hippo, the loop and the banked corner; the third has none", () => {
+test("the fourth generator brings the hippo and the loop; the third has neither", () => {
   for (const h of third().flat()) {
     assert.equal(h.loops, undefined);
-    assert.ok(!h.tiles.some((t) => t.bank));
     assert.ok(!h.structures.some((s) => s.kind === "hippo"));
   }
   const holes = fourth().flat();
   const n = (see) => holes.filter(see).length;
   const hippos = n((h) => h.structures.some((s) => s.kind === "hippo")),
-    loops = n((h) => h.loops.length),
-    curves = n((h) => h.tiles.some((t) => t.bank));
-  assert.ok(hippos > 15 && loops > 25 && curves > 100, [hippos, loops, curves]);
+    loops = n((h) => h.loops.length);
+  assert.ok(hippos > 15 && loops > 25, [hippos, loops]);
   // Now and then, not everywhere: at most one loop a hole.
   assert.ok(loops < holes.length / 5 && hippos < holes.length / 6);
   for (const h of holes) assert.ok(h.loops.length <= 1);
-});
-
-test("a banked corner: a square tile, level out to the arc between its outside corners, curling up to twice a rail's height in the far one", () => {
-  let seen = 0;
-  for (const h of fourth(GEN4_DAY, GEN4_DAY + 20).flat())
-    h.tiles.forEach((t, i) => {
-      if (!t.bank) return;
-      seen++;
-      assert.ok(corner(t) && t.feature === "bank");
-      assert.deepEqual(t.bank, { rise: 2 * WALL_H });
-      const y0 = t.level * STEP_H,
-        H = TILE / 2;
-      // a along the way in, o along the way out, from the tile's middle:
-      // the corner's inside is at (−H, H), the far corner at (H, −H).
-      const at = (a, o) => [
-        t.cx + t.inDir[0] * a + t.outDir[0] * o,
-        t.cz + t.inDir[1] * a + t.outDir[1] * o,
-      ];
-      const up = (a, o) => heightAt(h, ...at(a, o)) - y0;
-      // Level along the edges the lane comes in and goes out by, corner to
-      // corner, and everywhere within a tile's width of the inside.
-      for (let c = -1.99; c < 1.95; c += 0.19) {
-        assert.ok(up(-H + 1e-6, c) < 1e-9, "level coming in");
-        assert.ok(up(c, H - 1e-6) < 1e-9, "level going out");
-      }
-      for (let k = 0; k <= 8; k++) {
-        const q = (k / 8) * (Math.PI / 2);
-        const on = (r) => up(-H + r * Math.sin(q), H - r * Math.cos(q));
-        assert.equal(on(TILE - 0.01), 0, "level inside the arc");
-        if (k > 0 && k < 8) assert.ok(on(TILE + 0.05) > 0, "rising outside it");
-      }
-      // Up toward the far corner all the way, falling back to the middle.
-      let was = 0;
-      for (let d = -1; d < 1.999; d += 0.1) {
-        const y = up(d, -d);
-        assert.ok(y >= was, "ever higher");
-        was = y;
-        const [sx, sz] = slopeAt(h, ...at(d, -d));
-        if (y > 0)
-          assert.ok(
-            sx * (t.outDir[0] - t.inDir[0]) + sz * (t.outDir[1] - t.inDir[1]) >
-              0,
-          );
-      }
-      assert.ok(Math.abs(up(H - 1e-4, -H + 1e-4) - 2 * WALL_H) < 1e-3);
-      // Its rails are the square's own two, in eight pieces each, on the
-      // felt.
-      const rails = h.walls.filter((w) => w.tile === i);
-      assert.equal(rails.length, 16);
-      assert.ok(rails.every((w) => w.bank));
-    });
-  assert.ok(seen > 20, `${seen} banked corners`);
 });
 
 test("a loop: two low walls rail to rail, a mouth in each, on opposite sides", () => {

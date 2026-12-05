@@ -1182,56 +1182,6 @@ test("a loop: fast enough and the ball goes round and on; too slow and it rolls 
   assert.ok(along(back.at.looped) < LOOP.mouth);
 });
 
-test("a banked corner turns a putt on its outside line toward the way out; a ball left high on it rolls down", () => {
-  const clear = (t) => t && !t.feature && !t.ramp && !t.bridge;
-  const { h, i } = findGen4((h) => {
-    const i = h.tiles.findIndex(
-      (t, k) =>
-        t.bank &&
-        clear(h.tiles[k - 1]) &&
-        clear(h.tiles[k + 1]) &&
-        h.tiles[k - 1].level === t.level &&
-        h.tiles[k + 1].level === t.level,
-    );
-    return i > 0 && { i };
-  });
-  const t = h.tiles[i],
-    pv = h.tiles[i - 1];
-  const out = (p) => (p.x - t.cx) * t.outDir[0] + (p.z - t.cz) * t.outDir[1];
-  const on = Math.atan2(t.inDir[1], t.inDir[0]);
-  // The same corner laid flat, to tell the bank's doing from the rail's.
-  const flat = {
-    ...h,
-    tiles: h.tiles.map((x) => (x === t ? { ...x, bank: undefined } : x)),
-  };
-  // Straight at the corner along its outside: the flat one sends it back
-  // the way it came, the bank brings it in toward the way out.
-  for (const side of [1.2, 1.6])
-    for (const p of [0.35, 0.5]) {
-      const from = ballAt(
-        pv.cx - t.outDir[0] * side,
-        pv.cz - t.outDir[1] * side,
-      );
-      const banked = simulate(h, from, quantise(on, p), 0),
-        dead = simulate(flat, from, quantise(on, p), 0);
-      assert.ok(Math.abs(out(dead) + side) < 0.01, "flat: straight back");
-      assert.ok(out(banked) > out(dead) + 0.8, `side ${side}, power ${p}`);
-    }
-  // Down the middle it never reaches the bank: as on the flat.
-  const mid = ballAt(pv.cx + t.outDir[0], pv.cz + t.outDir[1]);
-  const [m1, m2] = [h, flat].map((c) => simulate(c, mid, quantise(on, 0.5), 0));
-  assert.deepEqual([m1.x, m1.z, m1.result], [m2.x, m2.z, m2.result]);
-  // Set down high on the bank, it can't stay: down toward the middle.
-  const high = ballAt(
-    t.cx + (t.inDir[0] - t.outDir[0]) * 1.7,
-    t.cz + (t.inDir[1] - t.outDir[1]) * 1.7,
-  );
-  const y0 = heightAt(h, high.x, high.z);
-  const r = simulate(h, high, quantise(on, 0.01), 0);
-  assert.equal(r.result, "rest");
-  assert.ok(heightAt(h, r.x, r.z) < y0 - 0.2, "it rolled down");
-});
-
 test(
   "every hole of three fourth-generator courses can be holed",
   { timeout: 300000 },

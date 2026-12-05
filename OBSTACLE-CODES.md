@@ -13,12 +13,12 @@ generator changes what a code lays out, so run it again after one:
 
 | Code | First hole has |
 | --- | --- |
-| `FEA47611` | Bumpers, Sliding gate, Sand, Water, Ramp up, Ramp down, Bridge, Rollers, Yawning hippo, Banked corner |
-| `0CA06868` | Spinner, Jump over a chasm, House, A door that sends you back (pipe), Cambered tile, Volcano |
-| `B93B874D` | Mogul field, Lighthouse, Bowl, Tunnel pipe |
-| `5136D4BA` | Windmill |
-| `574C052C` | Pirate ship (with its flag) |
-| `E4539EE8` | Barn (three doors) |
+| `0EB499EB` | Bumpers, Sliding gate, Sand, Water, Ramp up, Ramp down, Bridge, Mogul field, House, A door that sends you back (pipe), Bowl |
+| `E042C02B` | Spinner, Jump over a chasm, Windmill, Cambered tile, Volcano |
+| `CDA85E28` | Rollers, Barn (three doors), Tunnel pipe |
+| `5A4C09E5` | Yawning hippo |
+| `665099F7` | Lighthouse |
+| `5049BB90` | Pirate ship (with its flag) |
 
 ## One code for each obstacle
 
@@ -30,13 +30,13 @@ Each with as little else on the hole as could be found.
 | Spinner | `B6060BF1` | 1 |
 | Sliding gate | `6E384EB5` | 1 |
 | Sand | `B53DBF98` | 1 |
-| Water | `0FF7B80C` | 1 |
+| Water | `C0FE8AA5` | 1 |
 | Ramp up | `0CD4C46F` | 1 |
 | Ramp down | `B79FF41C` | 1 |
 | Bridge | `B5F93FFE` | 1 |
 | Jump over a chasm | `A18E002E` | 1 |
 | Rollers | `730E718A` | 1 |
-| Mogul field | `86A9C957` | 1 |
+| Mogul field | `4848F13D` | 1 |
 | Windmill | `1016ECF2` | 1 |
 | House | `31910376` | 1 |
 | Barn (three doors) | `FE4B3C2B` | 1 |
@@ -45,14 +45,13 @@ Each with as little else on the hole as could be found.
 | Lighthouse | `A3D91978` | 1 |
 | Blimp | `4B36CB48` | 3 |
 | Cambered tile | `A024B86D` | 1 |
-| Conveyor belt | `5136D4BA` | 3 |
-| Bowl | `C0FE8AA5` | 1 |
-| Volcano | `F5C03E63` | 1 |
+| Conveyor belt | `5236D64D` | 3 |
+| Bowl | `843837EC` | 1 |
+| Volcano | `A3DF79AA` | 1 |
 | Tunnel pipe | `F6885ECA` | 1 |
 | Roller coaster | `4736C4FC` | 3 |
 | Yawning hippo | `EF3D9C1F` | 1 |
-| Loop-the-loop | `5A4C09E5` | 3 |
-| Banked corner | `D82F0983` | 1 |
+| Loop-the-loop | `4B36CB48` | 3 |
 
 Some things never come on a first hole (blimp, conveyor belt, roller coaster, loop-the-loop): the
 generator keeps them for holes further into a round. Their codes put

@@ -33,7 +33,7 @@
 
 // 3: the second generator (course.js GEN), whose balls fly and skim.
 // 4: the third, with belts, pipes and the roller coaster.
-// 5: the fourth, with the hippo, the loop and the banked corner.
+// 5: the fourth, with the hippo and the loop.
 export const PROTO = 5;
 
 export function joinRoom({

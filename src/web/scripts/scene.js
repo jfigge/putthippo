@@ -524,17 +524,7 @@ export function makeScene(renderer) {
   // moguls. Alternate tiles take the darker felt, so the lane reads as
   // squares.
   function tileMesh(hole, t, i) {
-    const n = t.moguls
-      ? 96
-      : t.bowl
-        ? 64
-        : t.rollers
-          ? 56
-          : t.camber
-            ? 24
-            : t.bank
-              ? 48
-              : 1;
+    const n = t.moguls ? 96 : t.bowl ? 64 : t.rollers ? 56 : t.camber ? 24 : 1;
     const g = new THREE.BoxGeometry(TILE, 1, TILE, n, 1, n);
     const pos = g.attributes.position;
     for (let v = 0; v < pos.count; v++) {

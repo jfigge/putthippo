@@ -65,8 +65,7 @@ export const weekSeed = (w) => hash(`putthippo-weekly-${w}`);
 // tour changed); days #1–#6 and week #0 keep the first. The second lays out
 // only Free play rounds shared before it (share.js, sF00DCAFEg2).
 // Free play takes the newest.
-// The fourth — the yawning hippo, the loop-the-loop and the banked corner —
-// starts on Monday 14 December 2026 (day #17, week #3), days ahead of its
+// The fourth — the yawning hippo and the loop-the-loop — starts on Monday 14 December 2026 (day #17, week #3), days ahead of its
 // release, so no course anyone has played moves.
 export const GEN2_DAY = 17;
 export const GEN2_WEEK = 3;

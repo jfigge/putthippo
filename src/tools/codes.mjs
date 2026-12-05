@@ -63,7 +63,6 @@ const OBSTACLES = [
   ["Roller coaster", (h) => h.blimp?.kind === "coaster"],
   ["Yawning hippo", (h) => kind(h, "hippo")],
   ["Loop-the-loop", (h) => h.loops?.length > 0],
-  ["Banked corner", (h) => h.tiles.some((t) => t.bank)],
 ];
 const kind = (h, k) => h.structures.some((s) => s.kind === k);
 
