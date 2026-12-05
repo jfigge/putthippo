@@ -39,6 +39,9 @@ import {
 } from "./constants.js";
 import {
   heightAt,
+  slopeAt,
+  tileAt,
+  gapAt,
   feltOf,
   spinnerAngle,
   gateOffset,
@@ -86,6 +89,87 @@ export function makeScene(renderer) {
   scene.add(sun, sun.target);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  // The sky: a dome that pales from blue overhead to the haze's own colour
+  // at the horizon (so the far grass fades into it), with the sun where
+  // the light comes from. It goes where the camera goes, so it is always
+  // far away. Clouds drift over the trees, well clear of the course.
+  const heavens = new THREE.Group();
+  {
+    const g = new THREE.SphereGeometry(500, 32, 16);
+    const pos = g.attributes.position;
+    const low = new THREE.Color(0x9fd8ff),
+      high = new THREE.Color(0x3d8fe6),
+      c = new THREE.Color();
+    const tint = new Float32Array(pos.count * 3);
+    for (let v = 0; v < pos.count; v++) {
+      const up = Math.max(0, pos.getY(v) / 500);
+      c.lerpColors(low, high, Math.pow(up, 0.55)).toArray(tint, v * 3);
+    }
+    g.setAttribute("color", new THREE.BufferAttribute(tint, 3));
+    const dome = new THREE.Mesh(
+      g,
+      new THREE.MeshBasicMaterial({
+        vertexColors: true,
+        side: THREE.BackSide,
+        fog: false,
+        depthWrite: false,
+      }),
+    );
+    dome.renderOrder = -2;
+    const disc = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glow([
+          [0, "rgba(255,255,255,1)"],
+          [0.16, "rgba(255,252,232,1)"],
+          [0.22, "rgba(255,244,200,0.55)"],
+          [1, "rgba(255,240,190,0)"],
+        ]),
+        fog: false,
+        depthWrite: false,
+      }),
+    );
+    disc.position.copy(sun.position).normalize().multiplyScalar(460);
+    disc.scale.setScalar(150);
+    disc.renderOrder = -1;
+    heavens.add(dome, disc);
+    scene.add(heavens);
+  }
+  const clouds = [];
+  {
+    const r = mulberry32(0xc10d);
+    const puffy = new THREE.IcosahedronGeometry(1, 1);
+    const white = new THREE.MeshLambertMaterial({
+      color: 0xffffff,
+      emissive: 0x7c8690,
+      flatShading: true,
+      fog: false,
+    });
+    for (let i = 0; i < 11; i++) {
+      const cloud = new THREE.Group();
+      const n = r.int(3, 5),
+        size = r.range(7, 13);
+      for (let k = 0; k < n; k++) {
+        const lump = new THREE.Mesh(puffy, white);
+        const s = size * r.range(0.55, 1) * (k === 0 ? 1 : 0.8);
+        lump.scale.set(s * 1.25, s * 0.55, s);
+        lump.position.set(
+          (k - (n - 1) / 2) * size * 0.85,
+          r.range(-0.1, 0.25) * size,
+          r.range(-0.3, 0.3) * size,
+        );
+        cloud.add(lump);
+      }
+      // Round the course at a distance, never over it.
+      const a = ((i + r.range(0, 0.7)) / 11) * Math.PI * 2,
+        d = r.range(130, 240);
+      cloud.position.set(Math.cos(a) * d, r.range(34, 78), Math.sin(a) * d);
+      cloud.rotation.y = r.range(0, Math.PI);
+      cloud.userData.drift = r.range(0.5, 1.3);
+      scene.add(cloud);
+      clouds.push(cloud);
+    }
+  }
 
   const ground = new THREE.Mesh(
     new THREE.CircleGeometry(160, 48),
@@ -2143,6 +2227,193 @@ export function makeScene(renderer) {
 
   // ── Balls ──────────────────────────────────────────────────────────────────
   const ballGeo = new THREE.SphereGeometry(BALL_R, 20, 14);
+  // A ball's blob shadow: a soft dark disc on the felt under it, which
+  // reads from any distance (the shadow map gives a ball a few texels) and,
+  // under a ball in the air, shows where it will come down. Wider and
+  // fainter the higher the ball is.
+  const blobGeo = new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2);
+  const blobTex = glow([
+    [0, "rgba(255,255,255,1)"],
+    [0.45, "rgba(255,255,255,0.8)"],
+    [1, "rgba(255,255,255,0)"],
+  ]);
+  const UP = new THREE.Vector3(0, 1, 0),
+    lean = new THREE.Vector3();
+  function shade(m, hole) {
+    const blob = m?.userData.blob;
+    if (!blob) return;
+    const { x, y, z } = m.position;
+    blob.visible = false;
+    if (!m.visible || !tileAt(hole, x, z) || gapAt(hole, x, z)) return;
+    const felt = heightAt(hole, x, z),
+      h = y - BALL_R - felt;
+    if (h < -0.03) return; // down the cup
+    const up = Math.max(0, h);
+    const [sx, sz] = slopeAt(hole, x, z);
+    lean.set(sx, 1, sz).normalize();
+    blob.quaternion.setFromUnitVectors(UP, lean);
+    blob.position.set(x, felt, z).addScaledVector(lean, 0.012);
+    blob.scale.setScalar(BALL_R * (1.45 + up * 0.9));
+    blob.material.opacity = 0.42 / (1 + up * 1.3);
+    blob.visible = true;
+  }
+
+  // Bits thrown up when something happens: droplets and a ring from water,
+  // grains from sand, dust where a ball lands, confetti from the cup. Only
+  // the picture, so they may be as random as they like.
+  const bits = [];
+  const dropGeo = new THREE.SphereGeometry(1, 6, 4),
+    flakeGeo = new THREE.PlaneGeometry(1, 0.6),
+    ringGeo = new THREE.RingGeometry(0.82, 1, 28).rotateX(-Math.PI / 2);
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  function bit(geo, color, x, y, z, v, o) {
+    if (bits.length > 260) return;
+    const m = new THREE.Mesh(
+      geo,
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: o.fade ?? 1,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    m.position.set(x, y, z);
+    m.scale.setScalar(o.size);
+    if (o.spin) m.rotation.set(rnd(0, 6), rnd(0, 6), rnd(0, 6));
+    m.userData = { v, life: 0, g: 9, grow: 0, drag: 0, fade: 1, ...o };
+    scene.add(m);
+    bits.push(m);
+  }
+  function bitTick(dt) {
+    for (let i = bits.length - 1; i >= 0; i--) {
+      const m = bits[i],
+        u = m.userData;
+      u.life += dt;
+      if (u.life >= u.max) {
+        scene.remove(m);
+        m.material.dispose();
+        bits.splice(i, 1);
+        continue;
+      }
+      u.v[1] -= u.g * dt;
+      if (u.drag) {
+        const k = Math.max(0, 1 - u.drag * dt);
+        u.v[0] *= k;
+        u.v[2] *= k;
+        // Paper falls no faster than it flutters.
+        u.v[1] = Math.max(u.v[1], -1.6);
+      }
+      m.position.x += u.v[0] * dt;
+      m.position.y += u.v[1] * dt;
+      m.position.z += u.v[2] * dt;
+      if (u.spin) {
+        m.rotation.x += u.spin * dt;
+        m.rotation.z += u.spin * 0.7 * dt;
+      }
+      m.scale.setScalar(u.size * (1 + u.grow * u.life));
+      m.material.opacity =
+        u.fade * Math.min(1, (u.max - u.life) / (u.max * 0.4));
+    }
+  }
+  // Into the water at (x, y, z): a ring spreading on it and drops thrown up.
+  function splash(x, y, z, big = 1) {
+    for (const [grow, max] of [
+      [9, 0.55],
+      [5, 0.8],
+    ])
+      bit(ringGeo, 0xffffff, x, y + 0.02, z, [0, 0, 0], {
+        size: 0.09 * big,
+        grow,
+        max,
+        g: 0,
+        fade: 0.85,
+      });
+    for (let i = 0; i < 12 * big; i++) {
+      const a = rnd(0, Math.PI * 2),
+        out = rnd(0.3, 1.3);
+      bit(
+        dropGeo,
+        i % 3 ? 0xcfeeff : 0xffffff,
+        x,
+        y + 0.03,
+        z,
+        [Math.cos(a) * out, rnd(1.8, 3.6) * Math.sqrt(big), Math.sin(a) * out],
+        { size: rnd(0.014, 0.03), max: rnd(0.45, 0.75) },
+      );
+    }
+  }
+  // Through sand at (x, y, z), going (dx, dz): grains kicked up behind.
+  function spray(x, y, z, dx, dz) {
+    for (let i = 0; i < 3; i++) {
+      const side = rnd(-0.7, 0.7);
+      bit(
+        dropGeo,
+        i % 2 ? 0xe8d29a : 0xcdb271,
+        x,
+        y + 0.03,
+        z,
+        [
+          -dx * rnd(0.2, 0.8) - dz * side,
+          rnd(0.9, 1.9),
+          -dz * rnd(0.2, 0.8) + dx * side,
+        ],
+        { size: rnd(0.014, 0.026), max: rnd(0.3, 0.5) },
+      );
+    }
+  }
+  // Down onto the felt at (x, y, z): a little dust, spreading.
+  function dust(x, y, z) {
+    for (let i = 0; i < 5; i++) {
+      const a = rnd(0, Math.PI * 2);
+      bit(
+        dropGeo,
+        0xf2f2e6,
+        x,
+        y + 0.04,
+        z,
+        [Math.cos(a) * 0.5, rnd(0.1, 0.4), Math.sin(a) * 0.5],
+        { size: 0.04, grow: 4, max: 0.4, g: 0, fade: 0.45 },
+      );
+    }
+  }
+  // Out of the cup at (x, y, z) when a ball drops: confetti, and for an ace
+  // (`big`) a great deal more of it, with gold rings.
+  const PAPER = [0xff5a5f, 0xffc93c, 0x4cc9f0, 0x7ae582, 0xb388eb, 0xffffff];
+  function confetti(x, y, z, big = false) {
+    for (let i = 0; i < (big ? 110 : 40); i++) {
+      const a = rnd(0, Math.PI * 2),
+        out = rnd(0.3, big ? 2.6 : 1.7);
+      bit(
+        flakeGeo,
+        PAPER[i % PAPER.length],
+        x,
+        y + 0.05,
+        z,
+        [Math.cos(a) * out, rnd(3.2, big ? 7.5 : 5.5), Math.sin(a) * out],
+        {
+          size: rnd(0.05, 0.09),
+          max: rnd(1.6, big ? 3 : 2.3),
+          g: 7,
+          drag: 1.2,
+          spin: rnd(5, 14),
+        },
+      );
+    }
+    if (big)
+      for (const [grow, max] of [
+        [14, 0.7],
+        [9, 1],
+        [5, 1.3],
+      ])
+        bit(ringGeo, 0xffd23c, x, y + 0.03, z, [0, 0, 0], {
+          size: 0.12,
+          grow,
+          max,
+          g: 0,
+        });
+  }
+
   function makeBall(color, { ghost = false, label = null } = {}) {
     const m = new THREE.Mesh(
       ballGeo,
@@ -2155,6 +2426,21 @@ export function makeScene(renderer) {
       }),
     );
     m.castShadow = !ghost;
+    if (!ghost) {
+      const blob = new THREE.Mesh(
+        blobGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0x000000,
+          map: blobTex,
+          transparent: true,
+          depthWrite: false,
+        }),
+      );
+      blob.visible = false;
+      blob.renderOrder = 1;
+      scene.add(blob);
+      m.userData.blob = blob;
+    }
     if (label) {
       const tag = nameTag(label, color);
       tag.position.y = 0.5;
@@ -2191,6 +2477,10 @@ export function makeScene(renderer) {
     if (!m) return;
     scene.remove(m);
     m.material.dispose();
+    if (m.userData.blob) {
+      scene.remove(m.userData.blob);
+      m.userData.blob.material.dispose();
+    }
     m.children.forEach((c) => {
       c.material?.map?.dispose();
       c.material?.dispose();
@@ -2255,8 +2545,15 @@ export function makeScene(renderer) {
     carU = new THREE.Vector3(),
     carT = new THREE.Vector3();
   function animate(k, t) {
-    puffTick(Math.min(0.1, Math.max(0, t - lastT)));
+    const dt = Math.min(0.1, Math.max(0, t - lastT));
     lastT = t;
+    puffTick(dt);
+    bitTick(dt);
+    heavens.position.set(camera.position.x, 0, camera.position.z);
+    for (const c of clouds) {
+      c.position.x += c.userData.drift * dt;
+      if (c.position.x > 260) c.position.x = -260;
+    }
     for (const { s, mesh } of live.spinners)
       mesh.rotation.y = -spinnerAngle(s, k, DT);
     for (const { g, mesh } of live.gates) {
@@ -2426,9 +2723,29 @@ export function makeScene(renderer) {
     animate,
     puff,
     erupt,
+    shade,
+    splash,
+    spray,
+    dust,
+    confetti,
     occlude,
     resize,
   };
+}
+
+// A round glow painted on a canvas: colour stops from its middle (0) to its
+// edge (1).
+function glow(stops) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d");
+  const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  for (const [at, colour] of stops) grad.addColorStop(at, colour);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }
 
 // A texture painted on a canvas, to repeat.

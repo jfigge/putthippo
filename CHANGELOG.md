@@ -6,6 +6,9 @@ into that version's section, and hippoherd.com shows every version from 1.0.0.
 
 ## Unreleased
 
+- A sky: blue overhead paling to the horizon, the sun where the light comes from, and clouds drifting beyond the trees
+- A soft shadow under every ball, which under a ball in the air shows where it will come down
+- Confetti when a ball drops (a great deal more for a hole in one), a splash into water, sand kicked up, dust on landing, and a jolt from the cannon and the volcano (not with reduced motion on)
 ## 1.1.2 — 2026-12-04
 
 - New from course #17 and tour #3 (Monday 14 December): the yawning hippo, which swallows a ball when its mouth is open and bumps it away when shut

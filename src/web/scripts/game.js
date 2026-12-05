@@ -681,6 +681,13 @@ export function boot({ createRenderer, w = window }) {
                     ? "Double bogey"
                     : `+${d}`;
     sfx.cup();
+    const cup = G.hole.cup;
+    view.confetti(
+      cup.x,
+      heightAt(G.hole, cup.x, cup.z),
+      cup.z,
+      G.strokes === 1,
+    );
     if (d < 0)
       sfx.cheer(G.strokes === 1 ? [523, 659, 784, 1047, 1319] : undefined);
     msg(
@@ -812,12 +819,27 @@ export function boot({ createRenderer, w = window }) {
         if (mine || h === "ball" || h === "cannon") (sfx[h] || sfx.wall)();
       const b = bodyOf(G.ls.world, e.seat);
       if (e.hits.includes("cannon")) cannonFired(b, mine);
-      if (e.hits.includes("erupt")) view.erupt(b.x, b.y, b.z);
+      if (e.hits.includes("erupt")) {
+        view.erupt(b.x, b.y, b.z);
+        if (mine) shake(0.1);
+      }
+      const on = [b.x, heightAt(G.hole, b.x, b.z), b.z];
+      if (e.hits.includes("land")) view.dust(...on);
+      if (e.hits.includes("skim")) view.splash(...on, 0.5);
       if (mine) hitMessages(e.hits);
       return;
     }
+    // Into the water, the ball is back where it lay already: its picture
+    // is still where it went in, a frame ago.
+    const drawn = (mine ? G.mesh : G.others.get(e.seat)?.mesh)?.position;
+    if (e.result === "water" && drawn)
+      view.splash(drawn.x, heightAt(G.hole, drawn.x, drawn.z), drawn.z);
     if (!mine) {
       if (e.result === "water") sfx.water();
+      if (e.result === "cup") {
+        const cup = G.hole.cup;
+        view.confetti(cup.x, heightAt(G.hole, cup.x, cup.z), cup.z);
+      }
       return;
     }
     // My ball has come to rest: after my putt, or knocked by another.
@@ -831,6 +853,11 @@ export function boot({ createRenderer, w = window }) {
       G.strokes = me.strokes;
       msg("Knocked in!", "someone else's ball did it for you", 1800, true);
       sfx.cup();
+      view.confetti(
+        G.hole.cup.x,
+        heightAt(G.hole, G.hole.cup.x, G.hole.cup.z),
+        G.hole.cup.z,
+      );
       G.phase = "done";
     } else if (penalty(e.result)) {
       msg(
@@ -1580,7 +1607,17 @@ export function boot({ createRenderer, w = window }) {
       if (n >= 24) G.acc = 0;
     }
     draw(dt);
-    renderer.render(view.scene, view.camera);
+    if (G.shake > 0.003) {
+      // Thrown for this frame only: the camera's own easing never sees it.
+      const at = view.camera.position,
+        [x, y] = [at.x, at.y];
+      at.x += (Math.random() - 0.5) * 2 * G.shake;
+      at.y += (Math.random() - 0.5) * 2 * G.shake;
+      renderer.render(view.scene, view.camera);
+      at.x = x;
+      at.y = y;
+      G.shake *= Math.exp(-dt * 14);
+    } else renderer.render(view.scene, view.camera);
   }
 
   // What one's own ball just did, said.
@@ -1606,11 +1643,15 @@ export function boot({ createRenderer, w = window }) {
   function tick() {
     G.k++;
     if (G.putt) {
+      const was = [G.putt.x, G.putt.z];
       step(G.putt);
       for (const h of G.putt.hits) (sfx[h] || sfx.wall)();
       if (G.putt.hits.includes("cannon")) cannonFired(G.putt, true);
-      if (G.putt.hits.includes("erupt"))
+      if (G.putt.hits.includes("erupt")) {
         view.erupt(G.putt.x, G.putt.y, G.putt.z);
+        shake(0.1);
+      }
+      hitEffects(G.putt, was);
       hitMessages(G.putt.hits);
       if (G.putt.done) settled(G.putt);
     }
@@ -1622,7 +1663,9 @@ export function boot({ createRenderer, w = window }) {
         gh.strokes++;
       }
       if (gh.putt) {
+        const was = [gh.putt.x, gh.putt.z];
         step(gh.putt);
+        hitEffects(gh.putt, was);
         if (gh.putt.hits.includes("cannon")) cannonFired(gh.putt, false);
         if (gh.putt.hits.includes("erupt"))
           view.erupt(gh.putt.x, gh.putt.y, gh.putt.z);
@@ -1638,6 +1681,25 @@ export function boot({ createRenderer, w = window }) {
     }
   }
 
+  // What a putt's last step shows, beyond its sounds: dust where it landed,
+  // a splash where it skipped off the water or went in. A putt that ends in
+  // the water is already back where it was struck from, so the splash is
+  // where it was a tick before (`was`).
+  function hitEffects(p, was) {
+    const on = (x, z) => [x, heightAt(G.hole, x, z), z];
+    if (p.hits.includes("land")) view.dust(...on(p.x, p.z));
+    if (p.hits.includes("skim")) view.splash(...on(p.x, p.z), 0.5);
+    if (p.done && p.result === "water") view.splash(...on(...was));
+  }
+
+  // A jolt to the picture (a cannon, an eruption): `by` is how far the
+  // camera is thrown, dying away in a quarter of a second. Not for those
+  // who have asked their device for less motion.
+  const calm = w.matchMedia?.("(prefers-reduced-motion: reduce)");
+  function shake(by) {
+    if (!calm?.matches) G.shake = Math.max(G.shake || 0, by);
+  }
+
   function cannonFired(p, mine) {
     const sp = Math.hypot(p.vx, p.vz) || 1;
     view.puff(
@@ -1648,6 +1710,7 @@ export function boot({ createRenderer, w = window }) {
       p.vz / sp,
     );
     if (!mine) return;
+    shake(0.08);
     msg(
       p.cannon.gun.side > 0 ? "Boom!" : "Boom! Backwards!",
       "",
@@ -1730,6 +1793,20 @@ export function boot({ createRenderer, w = window }) {
     mesh.position.set(x, to, z);
     if (p) {
       const sp = Math.hypot(p.vx, p.vz);
+      // Through sand at any pace, it kicks the grains up behind it.
+      if (
+        sp > 1 &&
+        mesh.visible &&
+        !p.air &&
+        !p.ride &&
+        G.hole.sands.some((c) => (x - c.x) ** 2 + (z - c.z) ** 2 < c.r * c.r)
+      ) {
+        u.grit = (u.grit || 0) + dt;
+        if (u.grit > 0.04) {
+          u.grit = 0;
+          view.spray(x, y, z, p.vx / sp, p.vz / sp);
+        }
+      }
       if (sp > 0.01) {
         axis.set(p.vz / sp, 0, -p.vx / sp);
         spin.setFromAxisAngle(axis, (sp * dt) / BALL_R);
@@ -1793,6 +1870,8 @@ export function boot({ createRenderer, w = window }) {
       placeBall(o.mesh, o.ball, o.putt, dt, o.out === 1);
       if (o.mesh && o.out === 2) o.mesh.visible = false;
     }
+    view.shade(G.mesh, G.hole);
+    for (const o of G.others.values()) view.shade(o.mesh, G.hole);
     if (G.phase === "aim" && !G.paused)
       view.showMark(G.ball.x, ballY(G.ball) - BALL_R, G.ball.z);
     else view.hideMark();
