@@ -65,8 +65,9 @@ Rules that follow:
   `kind: "coaster"`, on its own timetable). Its rounds remember what their
   holes laid out (`makeRound` passes a memo), so a lone hole of a
   third-generator round is `courseHole`, never `makeHole` past hole 0.
-  `tests/physics.test.js` pins how putts roll on the first two
-  generators' courses, and `course.test.js` their layouts.
+  `tests/physics.test.js` pins how putts roll on every generator's
+  courses (the third's since course #7, its first, was played), and
+  `course.test.js` their layouts.
 
 ## Layout and modules
 `src/web/scripts/`:

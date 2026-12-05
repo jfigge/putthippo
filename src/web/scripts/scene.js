@@ -188,10 +188,17 @@ export function makeScene(renderer) {
       flatShading: true,
     }),
     sail: new THREE.MeshLambertMaterial({ color: 0xf7f3ea }),
-    pipe: new THREE.MeshLambertMaterial({ color: 0x5f8f3a }),
+    // Pipes are open tubes, seen from inside as well as out.
+    pipe: new THREE.MeshLambertMaterial({
+      color: 0x5f8f3a,
+      side: THREE.DoubleSide,
+    }),
     // A tunnel pipe (third generator), mouth and outlet alike: corrugated
     // orange, so it reads against the felt and the two are seen as one.
-    tunnel: new THREE.MeshLambertMaterial({ color: 0xe08a2c }),
+    tunnel: new THREE.MeshLambertMaterial({
+      color: 0xe08a2c,
+      side: THREE.DoubleSide,
+    }),
     tunnelRib: new THREE.MeshLambertMaterial({ color: 0xa85a16 }),
     hull: new THREE.MeshLambertMaterial({ color: 0x6b3f1f, flatShading: true }),
     hullDark: new THREE.MeshLambertMaterial({ color: 0x3e2410 }),
@@ -296,11 +303,28 @@ export function makeScene(renderer) {
   let blockers = []; // what may fade when it is in the way (occlude)
   let lows = []; // and what may only down the sights: rails, bumpers, gates
 
+  // What a hole's mesh holds that the next hole won't use: its geometry, a
+  // material and texture made for it alone (`own`: a belt's), and the
+  // see-through copies a fade had swapped in (fade). The shared `mats` stay.
+  function scrap(o) {
+    o.geometry?.dispose();
+    if (!o.isMesh) return;
+    const mine = (m) => {
+      m.map?.dispose();
+      m.dispose();
+    };
+    if (o.userData.mat0) {
+      for (const m of [].concat(o.material)) m.dispose();
+      if (o.userData.own) [].concat(o.userData.mat0).forEach(mine);
+    } else if (o.userData.own) [].concat(o.material).forEach(mine);
+  }
+
   function build(hole) {
     if (group) {
       if (group.userData.extra) scene.remove(group.userData.extra);
       scene.remove(group);
-      group.traverse((o) => o.geometry && o.geometry.dispose());
+      // The blimp or the coaster's car stands in the scene, not the group.
+      for (const root of [group, group.userData.extra]) root?.traverse(scrap);
     }
     group = new THREE.Group();
     live = {
@@ -1591,6 +1615,7 @@ export function makeScene(renderer) {
       new THREE.PlaneGeometry(len, w),
       new THREE.MeshLambertMaterial({ map: tex }),
     );
+    strip.userData.own = true; // its material and texture are this belt's
     strip.rotation.x = -Math.PI / 2;
     // Running back toward the tee, the chevrons point the other way.
     const on = b.dir[0] === t.inDir[0] && b.dir[1] === t.inDir[1];
@@ -1660,7 +1685,6 @@ export function makeScene(renderer) {
       new THREE.CylinderGeometry(p.half, p.half, p.len, 18, 1, true),
       mats.tunnel,
     );
-    tube.material.side = THREE.DoubleSide;
     tube.rotation.z = Math.PI / 2;
     tube.position.x = p.len / 2;
     tube.castShadow = true;
@@ -1680,7 +1704,6 @@ export function makeScene(renderer) {
       new THREE.CylinderGeometry(p.half + 0.07, p.half, 0.12, 18, 1, true),
       mats.tunnel,
     );
-    bell.material.side = THREE.DoubleSide;
     bell.rotation.z = Math.PI / 2;
     bell.position.x = -0.06;
     const rim = new THREE.Mesh(
@@ -1735,7 +1758,6 @@ export function makeScene(renderer) {
       mat,
     );
     tube.rotation.z = Math.PI / 2;
-    tube.material.side = THREE.DoubleSide;
     tube.castShadow = true;
     const rim = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.02, 6, 16), mat);
     rim.rotation.y = Math.PI / 2;

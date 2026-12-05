@@ -43,6 +43,7 @@ export function makeLockstep(hole, spots) {
   const shots = new Map(); // tick → [{seat, a, p}]
   const fixes = new Map(); // tick → [[seat, x, z, strokes, out]]
   const snaps = new Map(); // tick → the world as that tick began
+  const left = new Map(); // seat → the tick its player left at
   let events = [];
   let lastShot = -1; // the latest tick a putt is struck at
 
@@ -52,6 +53,9 @@ export function makeLockstep(hole, spots) {
     snaps.delete(k - HISTORY);
     const f = fixes.get(k);
     if (f) applyFix(f);
+    // A copy rolled back to knows nothing of who has left since it was
+    // taken: their balls go out again at the tick they went.
+    for (const [seat, t] of left) if (t <= k) takeOut(seat);
     worldStep(world, shots.get(k) || []);
     if (live) events.push(...world.events);
   }
@@ -66,12 +70,17 @@ export function makeLockstep(hole, spots) {
     return true;
   }
 
+  function takeOut(seat) {
+    const b = bodyOf(world, seat);
+    if (b && !b.gone) Object.assign(b, { out: 2, done: true, gone: true });
+  }
+
   // Where the authority says each ball is. A ball this machine has still
   // rolling there is left to roll: the fix is only for balls at rest.
   function applyFix(list) {
     for (const [seat, x, z, st, out] of list) {
       const b = bodyOf(world, seat);
-      if (!b || (!b.done && !out)) continue;
+      if (!b || b.gone || (!b.done && !out)) continue;
       Object.assign(b, {
         x,
         z,
@@ -98,10 +107,13 @@ export function makeLockstep(hole, spots) {
     // A putt by `seat`, to be struck at tick t. True if it was new.
     shot(seat, a, p, t) {
       if (!Number.isInteger(t) || t < 0) return false;
-      const at = shots.get(t) || [];
-      if (at.some((s) => s.seat === seat)) return false;
+      // One putt a seat a tick: the tick it names, and the one it is
+      // struck at.
+      const has = (k) => (shots.get(k) || []).some((s) => s.seat === seat);
+      if (has(t)) return false;
       // Too late even to roll back to: struck now, and the fix will mend it.
       if (t < world.k && !snaps.has(t)) t = world.k;
+      if (has(t)) return false;
       (shots.get(t) || shots.set(t, []).get(t)).push({ seat, a, p });
       lastShot = Math.max(lastShot, t);
       if (t < world.k) replayFrom(t);
@@ -109,17 +121,16 @@ export function makeLockstep(hole, spots) {
     },
     // The authority's word on where the balls were at tick t.
     fix(t, list) {
-      if (t < world.k && !snaps.has(t)) {
-        applyFix(list);
-        return;
-      }
+      // Too old to roll back to: applied as the next tick begins, where a
+      // later roll back will find it again.
+      if (t < world.k && !snaps.has(t)) t = world.k;
       fixes.set(t, list);
       if (t < world.k) replayFrom(t);
     },
     // A ball whose player has left: out of everyone's way.
     remove(seat) {
-      const b = bodyOf(world, seat);
-      if (b) Object.assign(b, { out: 2, done: true, gone: true });
+      if (!left.has(seat)) left.set(seat, world.k);
+      takeOut(seat);
     },
     // Every ball stopped, and no putt still to come?
     quiet: () => world.balls.every((b) => b.done) && lastShot < world.k,

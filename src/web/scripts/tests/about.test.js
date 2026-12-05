@@ -107,3 +107,27 @@ test("the page it names ships in the build, under that name", () => {
   assert.match(page, /<h1>Privacy<\/h1>/);
   assert.match(page, /hippoherd@gmail\.com/);
 });
+
+test("the game hears the card close, however it was closed", () => {
+  const pw = new JSDOM(html, { url: "http://localhost/" }).window;
+  let opened = 0,
+    closed = 0;
+  const about = bindAbout({
+    w: pw,
+    beforeOpen: () => opened++,
+    afterClose: () => closed++,
+  });
+  const card = pw.document.getElementById("about");
+  const key = () =>
+    pw.dispatchEvent(new pw.KeyboardEvent("keydown", { key: "Escape" }));
+  about.open();
+  pw.document.getElementById("aboutClose").click();
+  about.open();
+  key();
+  about.open();
+  card.click(); // the backdrop
+  assert.deepEqual([opened, closed], [3, 3]);
+  assert.ok(card.classList.contains("hidden"));
+  key(); // not open: nothing to hear
+  assert.equal(closed, 3);
+});

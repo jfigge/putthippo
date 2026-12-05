@@ -152,6 +152,11 @@ const SIGHT_SPREAD = (16 * Math.PI) / 180;
 const HOLE_PAUSE_MS = 1900; // between the drop and the next hole, alone
 const BETWEEN_MS = 3600; // the hole's standings, in a room
 const BETWEEN_TICKS = Math.round(BETWEEN_MS / 1000 / DT);
+// A room's putt is for a tick a moment ahead (INPUT_DELAY): one for further
+// ahead than this is no putt. And how many of the next hole's messages are
+// kept while this machine has yet to start it.
+const SHOT_AHEAD = 720;
+const EARLY_MOST = 256;
 
 const env = import.meta.env || {};
 
@@ -170,8 +175,12 @@ export function boot({ createRenderer, w = window }) {
   const view = makeScene(renderer);
   const FOV = view.camera.fov;
 
-  const today = dayFromQuery(w.location, env.DEV) ?? dayNumber();
-  const thisWeek = weekOf(today);
+  // Today and this week, read again whenever the game is come back to
+  // (newDay): the desktop app is left open overnight, and a phone's comes
+  // back in the morning as it was.
+  const askedDay = dayFromQuery(w.location, env.DEV);
+  let today = askedDay ?? dayNumber();
+  let thisWeek = weekOf(today);
   const WEEKLY_HOLES = 18;
 
   // The challenge the page was opened with: whole in an older link, or an id
@@ -266,6 +275,7 @@ export function boot({ createRenderer, w = window }) {
     endRound();
     G.mode = null;
     G.paused = false;
+    newDay();
     showOnly("title");
     hud(false);
     const done = store.s.days[today];
@@ -357,6 +367,9 @@ export function boot({ createRenderer, w = window }) {
     initAudio();
     clearTimers();
     endRound();
+    // A round paused as it ended (the last ball dropping) starts the next
+    // one running.
+    G.paused = false;
     G.mode = mode;
     const s = day ? daySeed(day) : week ? weekSeed(week) : seed >>> 0;
     const g = day ? dayGen(day) : week ? weekGen(week) : gen;
@@ -505,13 +518,17 @@ export function boot({ createRenderer, w = window }) {
       G.ls = makeLockstep(h, spots);
       G.ball = ballAt(...spotOf(spots, lobby.seat()));
       for (const [seat, o] of G.others) o.ball = ballAt(...spotOf(spots, seat));
+      const early = G.room.early || [];
       Object.assign(G.room, {
         fixedAt: -1,
         quietAt: null,
         nextH: null,
         nextAt: null,
         wait: -1,
+        early: [],
       });
+      // What the room said of this hole before this machine started it.
+      for (const [from, m] of early) if (m.h === i) onGame(from, m);
     }
     hudUpdate();
     msg(`Hole ${i + 1} · Par ${h.par}`, h.name, 1800);
@@ -689,12 +706,24 @@ export function boot({ createRenderer, w = window }) {
     if (m.k === "chat") return heardChat(from, m);
     if (G.mode !== "room" || !G.ls) return;
     const boss = from === lobby.organiser();
+    // For the hole after this one, which this machine has yet to start (a
+    // hidden window gets no frames, but still hears the room): kept until
+    // it does (startHole).
+    if ((m.k === "shot" || m.k === "fix") && m.h === G.hi + 1) {
+      if (G.room.early.length < EARLY_MOST) G.room.early.push([from, m]);
+      return;
+    }
     if (m.k === "shot") {
       if (!G.others.has(from) || m.h !== G.hi) return;
       const a = Number(m.a),
         p = Number(m.p);
       if (![a, p].every(Number.isFinite) || !Number.isInteger(m.t)) return;
-      G.ls.shot(from, a, p, m.t);
+      // A putt is struck INPUT_DELAY after it is made: one for a tick far
+      // off would keep the hole from ever going quiet. And it is struck as
+      // the sender struck it: rounded, its power a putt's.
+      if (m.t > lobby.tick() - G.room.startAt + SHOT_AHEAD) return;
+      const shot = quantise(a, p);
+      G.ls.shot(from, shot.a, shot.p, m.t);
     } else if (m.k === "fix" && boss) {
       if (m.h !== G.hi || !Number.isInteger(m.t) || !Array.isArray(m.b)) return;
       const list = m.b.filter(
@@ -820,6 +849,16 @@ export function boot({ createRenderer, w = window }) {
       G.ls.world.k > G.room.wait
     )
       beginAim();
+    // Holed here, but not by the authority's word (a fix): play on.
+    else if (
+      G.phase === "done" &&
+      me.done &&
+      !me.out &&
+      G.ls.world.k > G.room.wait
+    ) {
+      hudUpdate();
+      beginAim();
+    }
     // Out without our hearing it come to rest (a late putt replayed), or by
     // the authority's word.
     if (me.out && G.phase !== "done" && G.phase !== "over") {
@@ -1062,14 +1101,14 @@ export function boot({ createRenderer, w = window }) {
   async function fetchBoard(kind) {
     const at = kind === "weekly" ? thisWeek : today;
     return (
-      (await flushPending(store, { kind })) ||
+      (await flushPending(store, { kind, at })) ||
       (await readBoard(store, at, { kind }))
     );
   }
 
   // Today's par and this week's, for the boards' "−3"s: the server keeps
   // strokes only.
-  const pars = {
+  const parsOf = () => ({
     daily: sum(
       makeRound(daySeed(today), HOLES_DAILY, 0, dayGen(today)).map(
         (h) => h.par,
@@ -1080,7 +1119,21 @@ export function boot({ createRenderer, w = window }) {
         (h) => h.par,
       ),
     ),
-  };
+  });
+  let pars = parsOf();
+
+  // Has the day turned since it was last read? Then today's course is the
+  // new day's (and the week's tour the new week's). Never during a round,
+  // which ends as the day it began on: the title asks as it comes up.
+  function newDay() {
+    if (askedDay !== null || G.mode) return false;
+    const d = dayNumber();
+    if (d === today) return false;
+    today = d;
+    thisWeek = weekOf(d);
+    pars = parsOf();
+    return true;
+  }
 
   function renderBoard(list, r, kind = "daily") {
     const par = pars[kind];
@@ -1412,6 +1465,13 @@ export function boot({ createRenderer, w = window }) {
       G.phase !== "over" &&
       $("title").classList.contains("hidden");
     if (e.code === "Space" || e.code === "Enter") {
+      // A HUD button keeps the focus from the click that pressed it (VIEW,
+      // II), and Space would press it again as well as putt: during a hole
+      // the key is the putt's. (P and V do what those buttons do.)
+      if (playing && e.target?.closest?.("#hud button")) {
+        e.preventDefault();
+        e.target.blur();
+      }
       if (playing && G.phase === "aim" && G.power >= MIN_METER) {
         e.preventDefault();
         putt(G.aimA, G.power);
@@ -1456,10 +1516,13 @@ export function boot({ createRenderer, w = window }) {
     store.save();
     labels();
   }
-  function togglePause() {
-    if (!$("pause").classList.contains("hidden")) return resume();
+  function pause() {
     if (G.mode !== "room") G.paused = true;
     showOnly("pause");
+  }
+  function togglePause() {
+    if (!$("pause").classList.contains("hidden")) return resume();
+    pause();
   }
   function resume() {
     G.paused = false;
@@ -1483,7 +1546,12 @@ export function boot({ createRenderer, w = window }) {
         view.camera.updateProjectionMatrix();
       }
       G.idleT = (G.idleT || 0) + dt;
-      G.k++;
+      // The hole's moving parts keep the game's time, whatever the
+      // screen's refresh: whole ticks of DT, as in play.
+      G.acc += dt;
+      const n = Math.floor(G.acc / DT);
+      G.acc -= n * DT;
+      G.k += n;
       view.animate(G.k, time);
       idleCamera(dt);
       renderer.render(view.scene, view.camera);
@@ -1977,13 +2045,23 @@ export function boot({ createRenderer, w = window }) {
   function resize() {
     const wd = w.innerWidth,
       ht = w.innerHeight;
+    // Read again each time: the window may have moved to another screen.
+    renderer.setPixelRatio(Math.min(w.devicePixelRatio || 1, 2));
     renderer.setSize(wd, ht);
     view.resize(wd, ht);
   }
   w.addEventListener("resize", resize);
   resize();
 
+  // Any tap or key, on the course or a button, starts the sound or brings
+  // it back (audio.js); the browser allows it only then.
+  for (const type of ["pointerdown", "pointerup", "click", "keydown"])
+    doc.addEventListener(type, initAudio, true);
+
   doc.addEventListener("visibilitychange", () => {
+    // Come back to on the title after midnight: the new day's course.
+    if (!doc.hidden && newDay() && !$("title").classList.contains("hidden"))
+      title();
     if (
       doc.hidden &&
       G.mode &&
@@ -1991,7 +2069,8 @@ export function boot({ createRenderer, w = window }) {
       G.phase !== "over" &&
       G.phase !== "idle"
     )
-      togglePause();
+      // Only ever pauses: hidden while already paused, it stays paused.
+      pause();
   });
 
   // ── Buttons ────────────────────────────────────────────────────────────────
@@ -2190,7 +2269,7 @@ export function boot({ createRenderer, w = window }) {
   const lobby = makeLobby({
     doc,
     store,
-    today,
+    today: () => today,
     onStart: (r) => startRound("room", r),
     onGame,
     onLeft,
@@ -2207,10 +2286,10 @@ export function boot({ createRenderer, w = window }) {
     w,
     beforeOpen: () =>
       G.mode && G.mode !== "room" && G.phase !== "over" && (G.paused = true),
-  });
-  click("aboutClose", () => {
-    if ($("pause").classList.contains("hidden") && G.phase !== "over")
-      G.paused = false;
+    afterClose: () => {
+      if ($("pause").classList.contains("hidden") && G.phase !== "over")
+        G.paused = false;
+    },
   });
 
   flushPending(store).catch(() => {});

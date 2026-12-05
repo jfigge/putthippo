@@ -118,6 +118,8 @@ export function makeLobby({
   }
 
   function connect(code) {
+    // Enter held down, or Enter and then Go: one seat, not two.
+    if (conn) return;
     saveName();
     say(code ? "Joining…" : "Making a room…");
     conn = joinRoom({ url: serverUrl(), code, onEvent });
@@ -249,7 +251,7 @@ export function makeLobby({
     const t = clock.tick() + START_TICKS;
     const m =
       setup.course === "daily"
-        ? { k: "start", day: today, seed: null, holes: 9, t }
+        ? { k: "start", day: today(), seed: null, holes: 9, t }
         : { k: "start", day: null, seed: freshSeed(), holes: setup.holes, t };
     conn.send(m);
     begin(m);

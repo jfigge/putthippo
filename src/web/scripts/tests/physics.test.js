@@ -149,14 +149,16 @@ test("the power meter is a share of a full putt's roll on the flat", () => {
     );
 });
 
-// How putts roll on the first two generators' courses, pinned: a challenge
+// How putts roll on every generator's courses, pinned: a challenge
 // link replays its putts, so physics may only follow new data (a new
 // generator's keys), never change how old holes roll. Every hole of days
 // 1–3, putted from the tee three ways at three powers and two ticks, and
 // once more toward the cup from wherever it stopped.
-test("putts on the first two generators' courses roll as they did", () => {
-  const pins = { 1: 4133663269, 2: 2481855600 };
-  for (const gen of [1, 2]) {
+// The third generator's joined the pin the day its first course (#7) was
+// played: from then its putts are history too.
+test("putts on every generator's courses roll as they did", () => {
+  const pins = { 1: 4133663269, 2: 2481855600, 3: 3515048431 };
+  for (const gen of [1, 2, 3]) {
     const out = [];
     const rec = (r) =>
       out.push([r.result, r.x.toFixed(9), r.z.toFixed(9), r.ticks]);

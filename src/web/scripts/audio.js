@@ -19,20 +19,25 @@
 
 // audio.js — every sound, made live by Web Audio: no audio files, as in the
 // rest of the herd's games. The context starts on the first tap or key,
-// which is when browsers allow it.
+// which is when browsers allow it; and every tap or key after asks it to
+// run again, since it can stop: one made outside a tap (a room guest's, as
+// the round starts on the organiser's word) starts suspended, and iOS
+// interrupts one for a call or while the app is in the background.
 
 let ctx = null,
   master = null,
   muted = false;
 
 export function initAudio() {
-  if (ctx) return;
-  const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
-  if (!AC) return;
-  ctx = new AC();
-  master = ctx.createGain();
-  master.gain.value = muted ? 0 : 0.6;
-  master.connect(ctx.destination);
+  if (!ctx) {
+    const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (!AC) return;
+    ctx = new AC();
+    master = ctx.createGain();
+    master.gain.value = muted ? 0 : 0.6;
+    master.connect(ctx.destination);
+  }
+  if (ctx.state !== "running") ctx.resume?.()?.catch?.(() => {});
 }
 
 export function setMuted(m) {

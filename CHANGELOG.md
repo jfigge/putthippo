@@ -6,6 +6,21 @@ into that version's section, and hippoherd.com shows every version from 1.0.0.
 
 ## Unreleased
 
+- Tests: how putts roll on third-generator courses is pinned, now that course #7 has been played
+- Match server: a request's body is no longer read past the size it may be
+- Scores: a score left waiting from another day no longer shows that day's board as today's
+- Title screen: the hole behind it moves at the game's speed on every screen, not half speed at 60 Hz
+- Keyboard: Space putts without also pressing a HUD button that was clicked last
+- A long session no longer builds up memory from belts, the blimp, the coaster's car and faded scenery
+- Today's course and the week's tour change at midnight in a game left open, once back at the title
+- Sound: comes back after a call or time in the background, and plays for a guest in a room on iPhone
+- Pause: switching away while paused stays paused; About closed with Escape plays on; Play again after pausing on the last drop isn't frozen
+- Multi-player: joining twice with Enter and Go takes one seat, not two
+- Multi-player: a putt for a tick far ahead, or with power out of range, is refused or put right
+- Multi-player: a ball the organiser says isn't holed can be putted again
+- Multi-player: putts for the next hole are kept if this machine hasn't started it yet (a hidden window)
+- Multi-player: a player who leaves stays gone when a late putt rolls the hole back, so the hole can end
+
 ## 1.1.1 — 2026-12-04
 
 - Releases: `make release` also builds the Mac App Store package and uploads it to App Store Connect

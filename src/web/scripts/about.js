@@ -24,7 +24,8 @@
 // It opens from Settings ▸ About Putt Hippo in every shell, and from the
 // desktop menu (About Putt Hippo, through the preload's `onAbout`) at any
 // time. It opens over whatever is showing, so `beforeOpen` lets game.js
-// pause a game first. While it is up it takes the keyboard: Escape closes it
+// pause a game first, and `afterClose` lets it play on, however the card
+// was closed. While it is up it takes the keyboard: Escape closes it
 // (the (i)'s details first), and no key reaches the game.
 //
 // The sponsor link is left off on iOS and in the Mac App Store build: the
@@ -41,7 +42,11 @@ const shellName = {
 // under the tests, there is none.
 const VERSION = (import.meta.env || {}).VITE_APP_VERSION || "";
 
-export function bindAbout({ w = window, beforeOpen = () => {} } = {}) {
+export function bindAbout({
+  w = window,
+  beforeOpen = () => {},
+  afterClose = () => {},
+} = {}) {
   const doc = w.document;
   const $ = (id) => doc.getElementById(id);
   const card = $("about"),
@@ -84,8 +89,11 @@ export function bindAbout({ w = window, beforeOpen = () => {} } = {}) {
     card.classList.remove("hidden");
     $("aboutClose").focus();
   }
+  // However it is closed (the button, Escape, the backdrop), game.js hears.
   function close() {
+    if (!isOpen()) return;
     card.classList.add("hidden");
+    afterClose();
   }
 
   $("bAbout").addEventListener("click", open);

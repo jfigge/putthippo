@@ -225,3 +225,56 @@ test("a clock set from the authority's answers agrees with it", () => {
   mine.heard(theirs(t) + 5, t, t);
   assert.ok(mine.tick() > before && mine.tick() < before + 5);
 });
+
+test("a player who has left stays gone through a roll back", () => {
+  const h = lane();
+  const ls = makeLockstep(h, [
+    { seat: 0, x: -0.5, z: 0 },
+    { seat: 1, x: 0.5, z: 0 },
+  ]);
+  ls.advanceTo(100);
+  ls.remove(1);
+  ls.advanceTo(130);
+  // A putt for a tick before they left arrives late: the world is rolled
+  // back to a copy that still has their ball in play.
+  assert.ok(ls.shot(0, NORTH, 0.3, 90));
+  const gone = bodyOf(ls.world, 1);
+  assert.equal(gone.out, 2);
+  assert.deepEqual(
+    ls.fixNow().map((r) => r[0]),
+    [0],
+  );
+  // And a fix that still lists them (sent before the authority heard)
+  // doesn't put the ball back.
+  ls.fix(120, [[1, 0.5, 0, 0, 0]]);
+  ls.advanceTo(4000);
+  assert.equal(bodyOf(ls.world, 1).out, 2);
+  ls.fix(4000, [[0, 0, -1, 8, 2]]);
+  ls.advanceTo(4001);
+  assert.ok(ls.allOut());
+});
+
+test("a fix too old to roll back to still holds after a later roll back", () => {
+  const h = lane();
+  const ls = makeLockstep(h, [
+    { seat: 0, x: -0.5, z: 0 },
+    { seat: 1, x: 0.5, z: 0 },
+  ]);
+  ls.advanceTo(2000);
+  ls.fix(100, [[1, 0.6, -1, 0, 0]]); // older than any copy kept
+  ls.advanceTo(2010);
+  assert.deepEqual([bodyOf(ls.world, 1).x, bodyOf(ls.world, 1).z], [0.6, -1]);
+  ls.shot(0, NORTH, 0.2, 1990); // a late putt: back to before the fix landed
+  assert.deepEqual([bodyOf(ls.world, 1).x, bodyOf(ls.world, 1).z], [0.6, -1]);
+});
+
+test("one putt a seat a tick, however late it comes", () => {
+  const h = lane();
+  const ls = makeLockstep(h, [{ seat: 0, x: 0, z: 0 }]);
+  ls.advanceTo(2000);
+  // Both too late to roll back to: both would be struck now.
+  assert.equal(ls.shot(0, NORTH, 0.2, 10), true);
+  assert.equal(ls.shot(0, NORTH, 0.2, 11), false);
+  ls.advanceTo(2001);
+  assert.equal(bodyOf(ls.world, 0).strokes, 1);
+});

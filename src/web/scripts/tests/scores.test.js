@@ -112,6 +112,22 @@ test("waiting scores go to their own boards", async () => {
   assert.deepEqual(store.s.pending, []);
 });
 
+test("a score left waiting from another day isn't today's board", async () => {
+  const store = makeStore(memory());
+  store.s.initials = "ACE";
+  recordDaily(store, 8, round(30)); // yesterday's, never sent
+  const fetch = async (url, opts) => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ day: JSON.parse(opts.body).day }),
+  });
+  const opts = { fetch, base: "http://board.test" };
+  assert.equal(await flushPending(store, { ...opts, at: 9 }), null);
+  assert.deepEqual(store.s.pending, [], "sent all the same");
+  recordDaily(store, 9, round(31));
+  assert.deepEqual(await flushPending(store, { ...opts, at: 9 }), { day: 9 });
+});
+
 test("a tour left part way picks up that week, and a new week starts it again", () => {
   const ls = memory();
   let store = makeStore(ls);

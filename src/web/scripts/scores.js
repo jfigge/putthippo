@@ -217,10 +217,12 @@ export async function readBoard(
 
 // Send whatever is waiting, daily and weekly. Quiet: a failure leaves it
 // waiting. Returns the last answer from the `kind` board, which is that
-// board as it now stands.
+// board as it now stands: with `at`, only an answer about that day (or
+// week), since a score left waiting from another day is answered with that
+// day's board.
 export async function flushPending(
   store,
-  { fetch: f = globalThis.fetch, kind = "daily", base = boardBase() } = {},
+  { fetch: f = globalThis.fetch, kind = "daily", base = boardBase(), at } = {},
 ) {
   const { s, save } = store;
   if (!base || !s.initials || !s.pending.length) return null;
@@ -241,7 +243,13 @@ export async function flushPending(
         // Sent, or refused for good (a day too old to count): either way, done.
         s.pending = s.pending.filter((q) => q !== p);
         save();
-        if (res.ok && weekly === (kind === "weekly")) last = await res.json();
+        const on = weekly ? p.week : p.day;
+        if (
+          res.ok &&
+          weekly === (kind === "weekly") &&
+          (at === undefined || on === at)
+        )
+          last = await res.json();
       }
     } catch {
       break;
