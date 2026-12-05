@@ -6,6 +6,8 @@ into that version's section, and hippoherd.com shows every version from 1.0.0.
 
 ## Unreleased
 
+## 1.1.1 — 2026-12-04
+
 - Releases: `make release` also builds the Mac App Store package and uploads it to App Store Connect
 - Third generator: today's course from #7 and the weekly tour from week #1; Free play takes it
 - Longer holes (9–15 squares), in shapes of their own: long straights, switchbacks and S-bends
