@@ -68,6 +68,7 @@ import {
   parseSubmit,
 } from "./board.js";
 import { makeShares, parseShare, KEEP_MS, MAX_CODE } from "./shares.js";
+import { readBody } from "./body.js";
 import { isShareId } from "../web/scripts/share.js";
 import { utcDayNumber, utcWeekNumber } from "../web/scripts/daily.js";
 
@@ -93,8 +94,8 @@ const MAX_SHARE_BODY = MAX_CODE + 64;
 
 // A POST's JSON: {body}, or {refused}, the answer to send instead.
 async function readJson(request, max) {
-  const text = await request.text();
-  if (text.length > max) return { refused: json({ error: "too long" }, 413) };
+  const text = await readBody(request, max);
+  if (text === null) return { refused: json({ error: "too long" }, 413) };
   try {
     return { body: JSON.parse(text) };
   } catch {
