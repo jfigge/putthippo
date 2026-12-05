@@ -14,6 +14,7 @@ into that version's section, and hippoherd.com shows every version from 1.0.0.
 - Cambered squares, bowls, and tunnel pipes: an orange drain against the rail (chevrons point into it) takes you under the lane and out of its twin in a rail further on
 - Conveyor belts: a square in the middle of the lane grips the ball and throws it off the end at the belt's speed plus its own; one running back toward the tee can be beaten with a firm putt, or gone round
 - Volcanoes: roll into the crater and a second later it erupts, throwing the ball out whichever way it likes
+- Moguls twice as high (new courses)
 - Roller coaster: board from the corner's side rail, ride out over the grass and round a loop-the-loop, or go the long way round
 - Blimp ramp: the felt rises where the ramp is drawn (new courses)
 - Multi-player: rooms need the same version (protocol 4)

@@ -129,7 +129,14 @@ export const ROLLERS = { len: 3.2, waves: [2, 3], amp: [0.08, 0.11] };
 // Half as big again as a sand trap, so long as it fits between the rails.
 const SAND_R = 1.1;
 // Bumps about 0.85 across and up to 0.2 high: big enough to see and feel.
-export const MOGULS = { size: 1.5, wave: [0.75, 0.96], amp: [0.12, 0.19] };
+// From the third generator, twice as high (`high`): the first two keep
+// theirs, so their putts roll as they did.
+export const MOGULS = {
+  size: 1.5,
+  wave: [0.75, 0.96],
+  amp: [0.12, 0.19],
+  high: 2,
+};
 
 // ── The third generator's things ─────────────────────────────────────────────
 // A cambered tile: the felt tilted rail to rail, so the ball curves downhill
@@ -485,7 +492,9 @@ export function makeHole(
       z,
       r: mr,
       wave: r.range(...MOGULS.wave),
-      amp: r.range(MOGULS.amp[0], MOGULS.amp[1] + 0.03 * d),
+      amp:
+        r.range(MOGULS.amp[0], MOGULS.amp[1] + 0.03 * d) *
+        (gen >= 3 ? MOGULS.high : 1),
     };
   };
 

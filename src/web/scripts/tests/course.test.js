@@ -671,8 +671,8 @@ test("course #7 is the third generator's course #7", () => {
     PINNED_WEEK1,
   );
 });
-const PINNED_DAY7 = 2957570537;
-const PINNED_WEEK1 = 3833584517;
+const PINNED_DAY7 = 3746638918;
+const PINNED_WEEK1 = 598561939;
 
 test("a third-generator hole is the same alone as in its round", () => {
   const same = (a, b) => JSON.stringify(a, drop) === JSON.stringify(b, drop);
