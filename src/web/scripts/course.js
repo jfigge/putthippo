@@ -31,7 +31,14 @@
 // scene.js builds the meshes. Neither may draw randomness of its own.
 
 import { mulberry32, hash, mix } from "./rng.js";
-import { TILE, STEP_H, WALL_R, BALL_R, WATER_SKIM } from "./constants.js";
+import {
+  TILE,
+  STEP_H,
+  WALL_R,
+  WALL_H,
+  BALL_R,
+  WATER_SKIM,
+} from "./constants.js";
 
 // Which generator lays a course out. A day's course never changes, so a new
 // kind of thing on the lane comes with a new generator, and daily.js says
@@ -212,14 +219,14 @@ export const LOOP = {
   aside: 0.36,
   h: 0.5, // the walls' height: a ball in the air above them passes over
 };
-// The banked corner: a square corner tile whose felt rises toward its
-// outside, as a racetrack's turn does, about the corner's inside. Level out
-// to `r0` from there, then climbing ever more steeply (a parabola) to
-// `steep` a tile's width out, and on at that into the far corner; eased in
-// (smoothstep) over `blend` from the edges the lane comes in and goes out
-// by, so it meets the felt either side level. The lean turns a firm putt
-// round the corner; a ball that stops on it rolls down to the inside.
-export const BANK = { r0: 1.1, steep: 0.5, blend: 1 };
+// The banked corner: a square corner tile with a bank filling its outside
+// corner. The bank's foot is a quarter circle about the corner's inside,
+// from one outside corner of the tile to the next (a tile's width out), so
+// the felt is level everywhere the lane comes in and goes out; from that
+// arc it curls up (a parabola, level at the foot) to `rise` in the far
+// corner: twice a rail's height. A ball that runs up it is turned back
+// down toward the middle and on round the corner.
+export const BANK = { rise: 2 * WALL_H };
 
 // The lighthouse (second generator): a square stone base with one door,
 // on a harbour wall that closes the lane, and a striped tower. Whatever
@@ -1726,14 +1733,14 @@ function railsOf(tiles) {
         continue;
       }
       if (t.bank) {
-        // Round a banked corner the rails climb with the felt, in four
+        // Round a banked corner the rails climb with the felt, in eight
         // pieces each, since it rises on a curve.
-        for (let a = -HALF; a < HALF; a += HALF / 2)
+        for (let a = -HALF; a < HALF; a += HALF / 4)
           walls.push({
             ax: mx + s[0] * a,
             az: mz + s[1] * a,
-            bx: mx + s[0] * (a + HALF / 2),
-            bz: mz + s[1] * (a + HALF / 2),
+            bx: mx + s[0] * (a + HALF / 4),
+            bz: mz + s[1] * (a + HALF / 4),
             r: WALL_R,
             tile: i,
             bank: true,
@@ -1912,34 +1919,25 @@ function camberAt(t, x, z) {
 }
 
 // A banked corner's height above the level at (x, z), and its rise along x
-// and z per unit (course.js BANK). s and w are how far in from the edge the
-// lane comes in by and from the one it goes out by; the corner's inside is
-// where both are 0. Square roots and sums only, so every engine agrees.
+// and z per unit (BANK): by how far (x, z) is from the corner's inside, and
+// nothing within a tile's width of it. s and w are how far in from the edge
+// the lane comes in by and from the one it goes out by. Square roots and
+// sums only, so every engine agrees.
 function bankAt(t, x, z) {
-  const b = t.bank,
-    [ix, iz] = t.inDir,
+  const [ix, iz] = t.inDir,
     [ox, oz] = t.outDir;
   const px = x - (t.cx + (ox - ix) * HALF),
     pz = z - (t.cz + (oz - iz) * HALF);
-  const s = Math.max(0, px * ix + pz * iz),
-    w = Math.max(0, -(px * ox + pz * oz));
+  const s = px * ix + pz * iz,
+    w = -(px * ox + pz * oz);
   const rho = Math.sqrt(s * s + w * w);
-  if (rho <= b.r0) return [0, 0, 0];
-  const k = b.steep / (2 * (TILE - b.r0));
-  const up =
-    rho < TILE
-      ? k * (rho - b.r0) * (rho - b.r0)
-      : k * (TILE - b.r0) * (TILE - b.r0) + b.steep * (rho - TILE);
-  const dup = rho < TILE ? 2 * k * (rho - b.r0) : b.steep;
-  const ease = (v) => {
-    const u = Math.min(1, v / b.blend);
-    return [u * u * (3 - 2 * u), u < 1 ? (6 * u * (1 - u)) / b.blend : 0];
-  };
-  const [es, des] = ease(s),
-    [ew, dew] = ease(w);
-  const hs = (dup * s * es * ew) / rho + up * des * ew,
-    hw = (dup * w * es * ew) / rho + up * es * dew;
-  return [up * es * ew, hs * ix - hw * ox, hs * iz - hw * oz];
+  if (rho <= TILE) return [0, 0, 0];
+  const span = TILE * (Math.SQRT2 - 1);
+  const u = (rho - TILE) / span;
+  const d = (2 * t.bank.rise * u) / span;
+  const hs = (d * s) / rho,
+    hw = (d * w) / rho;
+  return [t.bank.rise * u * u, hs * ix - hw * ox, hs * iz - hw * oz];
 }
 
 // A bowl's or volcano's height above the level at (x, z), and its rise

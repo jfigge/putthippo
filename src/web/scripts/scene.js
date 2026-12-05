@@ -533,7 +533,7 @@ export function makeScene(renderer) {
           : t.camber
             ? 24
             : t.bank
-              ? 32
+              ? 48
               : 1;
     const g = new THREE.BoxGeometry(TILE, 1, TILE, n, 1, n);
     const pos = g.attributes.position;
