@@ -106,6 +106,30 @@ export function quantise(angle, power) {
   };
 }
 
+// How far a ball struck at speed v rolls on flat felt, slowed by ROLL and
+// by DRAG·speed: the integral of v dv / (ROLL + DRAG·v).
+const flatRoll = (v) =>
+  v / DRAG - (ROLL / (DRAG * DRAG)) * Math.log(1 + (DRAG * v) / ROLL);
+const FULL_ROLL = flatRoll(V_MAX);
+
+// The power meter is a share of a full putt's roll on the flat: half the
+// meter rolls half as far. Struck speed alone made the short end feel weak,
+// since distance grows nearly as its square (a fifth of full speed rolls a
+// twelfth as far). This only reads the player's input: what is struck and
+// sent is still p (quantise), so links, rooms and replays are untouched.
+export function powerFor(meter) {
+  const m = Math.max(0, Math.min(1, meter));
+  if (m === 0 || m === 1) return m;
+  let lo = 0,
+    hi = V_MAX;
+  for (let n = 0; n < 40; n++) {
+    const v = (lo + hi) / 2;
+    if (flatRoll(v) < m * FULL_ROLL) lo = v;
+    else hi = v;
+  }
+  return (lo + hi) / 2 / V_MAX;
+}
+
 // A ball at rest at (x, z), ready to be struck.
 export const ballAt = (x, z) => ({ x, z, vx: 0, vz: 0, moving: false });
 

@@ -6,6 +6,7 @@ into that version's section, and hippoherd.com shows every version from 1.0.0.
 
 ## Unreleased
 
+- Power: the meter is a share of a full putt's roll, so half the meter rolls half as far
 - Multi-player: a ball that stops as it hits another clicks once, not over and over
 - DESIGN.md: rollers, moguls, the flagstick, the windmill's sails, invites and the rest of 1.1.0
 

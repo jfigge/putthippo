@@ -28,6 +28,7 @@ import {
   quantise,
   ballAt,
   penalty,
+  powerFor,
 } from "../physics.js";
 import {
   makeRound,
@@ -120,6 +121,28 @@ test("a putt slows to a stop, further the harder it is struck", () => {
   assert.equal(hard.result, "rest");
   assert.ok(soft.z < 1 && hard.z < soft.z);
   assert.ok(Math.abs(hard.x) < 0.01, "a straight putt stays straight");
+});
+
+test("the power meter is a share of a full putt's roll on the flat", () => {
+  assert.equal(powerFor(0), 0);
+  assert.equal(powerFor(1), 1);
+  let last = 0;
+  for (let m = 0.01; m <= 1; m += 0.01) {
+    assert.ok(powerFor(m) > last, "more meter, more power");
+    last = powerFor(m);
+  }
+  // On a lane long enough that nothing but the felt stops the ball, a
+  // quarter, a half and three quarters of the meter roll that share of a
+  // full putt's distance (within the fixed steps' and STOP's error).
+  const h = lane(14);
+  const roll = (m) =>
+    1 - simulate(h, ballAt(0, 1), quantise(NORTH, powerFor(m)), 0).z;
+  const full = roll(1);
+  for (const m of [0.1, 0.25, 0.5, 0.75])
+    assert.ok(
+      Math.abs(roll(m) / full - m) < 0.02,
+      `${m}: rolled ${(roll(m) / full).toFixed(3)} of a full putt`,
+    );
 });
 
 test("a putt down the middle of a short lane drops", () => {

@@ -42,7 +42,15 @@ import {
   PLAYER_COLORS,
 } from "./constants.js";
 import { makeRound, heightAt, tileAt, blimpAt, GEN } from "./course.js";
-import { strike, step, quantise, ballAt, bodyOf, penalty } from "./physics.js";
+import {
+  strike,
+  step,
+  quantise,
+  powerFor,
+  ballAt,
+  bodyOf,
+  penalty,
+} from "./physics.js";
 import { makeScene } from "./scene.js";
 import { holeBox, overheadView } from "./overview.js";
 import {
@@ -102,6 +110,10 @@ import {
 // and gives more power. This far back is a full putt; further, the pull
 // (and the view) can go on, but the power stays at its most.
 const PULL_LEN = 3.6;
+// Less meter than this on letting go is a tap on the ball, not a putt. The
+// meter is a share of a full putt's roll (powerFor), so 2% rolls about
+// five balls' widths.
+const MIN_METER = 0.02;
 // Pulling back to the screen's edge, on a phone: a finger held within
 // EDGE_PX of it widens the view, ZOOM_RATE a second (by e^rate), up to
 // ZOOM_MAX, so the pull can keep growing. Off the edge the view holds.
@@ -542,7 +554,8 @@ export function boot({ createRenderer, w = window }) {
   // ── The putt ───────────────────────────────────────────────────────────────
   function putt(angle, power) {
     if (G.phase !== "aim" || G.paused) return;
-    const shot = quantise(angle, power);
+    // `power` is the meter; what is struck and sent is the speed it maps to.
+    const shot = quantise(angle, powerFor(power));
     G.phase = "roll";
     view.hideAim();
     $("power").classList.add("hidden");
@@ -1375,7 +1388,7 @@ export function boot({ createRenderer, w = window }) {
     drag = null;
     if (was.aim) {
       $("power").classList.add("hidden");
-      if (G.power >= 0.06) putt(G.aimA, G.power);
+      if (G.power >= MIN_METER) putt(G.aimA, G.power);
       else G.power = 0;
     }
   };
@@ -1398,7 +1411,7 @@ export function boot({ createRenderer, w = window }) {
       G.phase !== "over" &&
       $("title").classList.contains("hidden");
     if (e.code === "Space" || e.code === "Enter") {
-      if (playing && G.phase === "aim" && G.power >= 0.06) {
+      if (playing && G.phase === "aim" && G.power >= MIN_METER) {
         e.preventDefault();
         putt(G.aimA, G.power);
       }
