@@ -897,6 +897,10 @@ export const bodyOf = (world, seat) => world.balls.find((b) => b.seat === seat);
 export function worldStep(world, shots = []) {
   const k = world.k;
   const ev = (world.events = []);
+  // A ball's hits are cleared as it moves, but a ball that comes to rest in
+  // the tick it hit something doesn't move again: without this its last
+  // hit would be heard on every tick after. Sounds only: nothing reads it.
+  for (const b of world.balls) b.hits.length = 0;
   for (const s of [...shots].sort((a, b) => a.seat - b.seat)) {
     const b = bodyOf(world, s.seat);
     if (!b || b.out) continue;

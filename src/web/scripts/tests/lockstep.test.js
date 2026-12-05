@@ -122,6 +122,30 @@ test("a ball rolled into a resting one stops it, and sets it rolling on", () => 
   assert.ok(Math.hypot(a.x - b.x, a.z - b.z) >= BALL_R * 2 - 1e-9);
 });
 
+test("a ball that stops as it hits another clicks once, not every tick", () => {
+  // Head on, the striker keeps a twentieth of its pace and can stop in the
+  // tick it hits: its hit must not be heard again on every tick after.
+  const h = lane();
+  for (const p of [0.12, 0.15, 0.2, 0.25, 0.35]) {
+    const w = makeWorld(h, [
+      { seat: 0, x: 0, z: 0 },
+      { seat: 1, x: 0, z: -2 },
+    ]);
+    worldStep(w, [{ seat: 0, ...quantise(NORTH, p) }]);
+    let clicks = 0;
+    for (let n = 0; n < 2000; n++) {
+      worldStep(w);
+      for (const e of w.events)
+        clicks += (e.hits || []).filter((x) => x === "ball").length;
+    }
+    assert.ok(
+      w.balls.every((b) => b.done),
+      "both at rest",
+    );
+    assert.ok(clicks <= 2, `power ${p}: ${clicks} clicks`);
+  }
+});
+
 test("two balls putted head on bounce back off each other", () => {
   const h = lane();
   const w = makeWorld(h, [
