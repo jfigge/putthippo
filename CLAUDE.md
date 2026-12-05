@@ -161,9 +161,10 @@ As Duel Hippo's:
   `STORE-PUBLISHING.md`) is the same Electron app, sandboxed:
   `network.client` is its only entitlement beyond the sandbox and the JIT.
   It differs only at run time, through `process.mas`: no updater, no Check
-  for Updates, no sponsor link. `make mas-dev`, `make mas` and
-  `make mas-upload` run by hand after the tag, as Duel Hippo's do; the
-  profiles are git-ignored, and without them `make mas` skips. Like the
+  for Updates, no sponsor link. `make release` runs `make mas` and
+  `make mas-upload` on this Mac after its push (uploaded, not submitted);
+  `make mas-dev` is by hand. The profiles are git-ignored, and without them
+  `make mas` skips and `make release` makes no store build. Like the
   iPhone app, it isn't on the website until it is released.
 - `make site` copies `src/www` into `../hippoherd/website/putthippo/`,
   leaving `about/` (hippoherd generates it) alone.

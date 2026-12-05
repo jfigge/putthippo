@@ -144,7 +144,8 @@ help:
 	@echo "    release       make release VERSION=x.y.z: check, confirm, test, stamp"
 	@echo "                  CHANGELOG.md, bump src/package.json, tag and push; the tag"
 	@echo "                  runs the Release workflow (installers, GitHub Release,"
-	@echo "                  hippoherd.com)"
+	@echo "                  hippoherd.com, TestFlight); then mas and mas-upload"
+	@echo "                  from this Mac"
 	@echo "    site          Test, then copy the web build into a hippoherd checkout"
 	@echo "                  (HIPPOHERD=$(HIPPOHERD)) at website/putthippo/"
 	@echo ""
@@ -240,11 +241,18 @@ site: test web-build
 # jfigge/hippoherd, whose site shows it), and that with src/package.json (and
 # its lock) at the new version is the "Release vX" commit; that commit and its tag
 # go to origin in one atomic push. The tag push is what starts
-# .github/workflows/release.yml; this then watches that run (with gh) until it
-# finishes. YES=1 skips the question, for scripts.
+# .github/workflows/release.yml. While that runs, this Mac builds the Mac App
+# Store package and uploads it (`make mas`, `make mas-upload`): the store
+# certificates, profile and API key live here, not in CI. Uploading isn't
+# submitting, so it is safe before the workflow has finished. Without the
+# profile it's skipped, and mas-upload is never run then, since it would send
+# whatever older .pkg is in dist/mas-universal/. Then it watches the workflow
+# (with gh) until it finishes. YES=1 skips the question, for scripts.
 #
 # Nothing is pushed if anything before the push fails; a failed push leaves
-# the commit and tag local, and says how to retry or undo them.
+# the commit and tag local, and says how to retry or undo them. After the push
+# a failed store build or workflow is reported, and the target fails, but the
+# other carries on.
 MAIN_BRANCH ?= main
 
 release:
@@ -281,6 +289,13 @@ release:
 	echo "  The tag starts the Release workflow: signed installers for macOS, Windows"; \
 	echo "  and Linux, a GitHub Release, the web build on hippoherd.com, and the"; \
 	echo "  iPhone app on TestFlight."; \
+	if [ -f "$(MAS_PROFILE)" ]; then \
+		echo "  Then, from this Mac, the Mac App Store package to App Store Connect"; \
+		echo "  (uploaded, not submitted)."; \
+	else \
+		echo "  No Mac App Store profile (src/packaging/embedded.provisionprofile), so"; \
+		echo "  no store build this time."; \
+	fi; \
 	echo ""; \
 	if [ "$(YES)" != "1" ]; then \
 		printf "Release v$$NEW? [y/N] "; read ans; \
@@ -302,18 +317,34 @@ release:
 		exit 1; \
 	fi; \
 	echo "Released v$$NEW. The Release workflow is starting…"; \
-	if ! command -v gh >/dev/null; then \
-		echo "Follow it in the repository's Actions tab."; exit 0; \
+	MAS=skipped; \
+	if [ -f "$(MAS_PROFILE)" ]; then \
+		if $(MAKE) -s mas && $(MAKE) -s mas-upload; then MAS=ok; else \
+			MAS=failed; echo "The Mac App Store build or upload failed: once it's fixed, make mas mas-upload"; \
+		fi; \
 	fi; \
-	RUN=""; \
-	for i in 1 2 3 4 5 6 7 8 9 10; do \
-		RUN=$$(gh run list --workflow release.yml --branch "v$$NEW" --limit 1 \
-			--json databaseId -q '.[0].databaseId' 2>/dev/null || true); \
-		[ -n "$$RUN" ] && break; sleep 3; \
-	done; \
-	if [ -z "$$RUN" ]; then echo "Follow it in the repository's Actions tab."; exit 0; fi; \
-	gh run watch "$$RUN" --exit-status || { echo "The Release workflow failed: gh run view $$RUN --log-failed"; exit 1; }; \
-	gh release view "v$$NEW" --json url -q .url
+	CI=unwatched; \
+	if command -v gh >/dev/null; then \
+		RUN=""; \
+		for i in 1 2 3 4 5 6 7 8 9 10; do \
+			RUN=$$(gh run list --workflow release.yml --branch "v$$NEW" --limit 1 \
+				--json databaseId -q '.[0].databaseId' 2>/dev/null || true); \
+			[ -n "$$RUN" ] && break; sleep 3; \
+		done; \
+		if [ -n "$$RUN" ]; then \
+			if gh run watch "$$RUN" --exit-status; then \
+				CI=ok; gh release view "v$$NEW" --json url -q .url; \
+			else \
+				CI=failed; echo "The Release workflow failed: gh run view $$RUN --log-failed"; \
+			fi; \
+		fi; \
+	fi; \
+	[ "$$CI" = unwatched ] && echo "Follow the Release workflow in the repository's Actions tab."; \
+	case "$$MAS" in \
+		ok) echo "Mac App Store: uploaded. Once processed, create $$NEW on the macOS version page and submit." ;; \
+		skipped) echo "Mac App Store: no profile, so no store build (STORE-PUBLISHING.md)." ;; \
+	esac; \
+	[ "$$CI" != failed ] && [ "$$MAS" != failed ]
 
 # ─── iOS (Capacitor) ──────────────────────────────────────────────────────────
 # src/ios/ is a normal Xcode project, committed; `cap sync` copies src/www into
@@ -369,8 +400,8 @@ ios-phone:
 
 # ─── App Store ────────────────────────────────────────────────────────────────
 # The Release workflow runs the iPhone ones on a tag; they run the same way
-# here. The Mac App Store ones (below) are run by hand after the tag
-# (STORE-PUBLISHING.md); the workflow builds none of them.
+# here. The Mac App Store ones (below) are run by `make release` on this Mac
+# after its push (STORE-PUBLISHING.md); the workflow builds none of them.
 #
 # Every store build is a production build, so it bakes in the match server's
 # address: NET_URL, or the deployed server's when NET_URL is empty (as dev.env

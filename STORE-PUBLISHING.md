@@ -43,7 +43,7 @@ server, both boards and shared rounds are live.
 | Store | Built by | Uploaded by | Submitted by |
 | --- | --- | --- | --- |
 | iPhone and iPad | `make ios-archive` (Capacitor, Xcode) | the Release workflow on a tag, or `make ios-upload` | `make ios-submit`, or the web console |
-| Mac App Store | `make mas` (Electron, `build.mas`), by hand | `make mas-upload`, or Transporter | the web console |
+| Mac App Store | `make mas` (Electron, `build.mas`), run by `make release` | `make mas-upload`, run by `make release`, or Transporter | the web console |
 
 There is **one App Store Connect record**, bundle ID `com.putthippo.app`, with
 two platforms, iOS and macOS. Because the bundle ID is shared, getting it on
@@ -299,13 +299,15 @@ On the **macOS** version page (the same version number as `src/package.json`):
   `"iOS"` in `platforms`. The comment there and this repository's CLAUDE.md
   say the iPhone app isn't released; change those too.
 - **Every later release:**
-  1. `make release VERSION=x.y.z`: desktop, web, and the iPhone build to
-     TestFlight.
+  1. `make release VERSION=x.y.z`: desktop, web, the iPhone build to
+     TestFlight, and (from your Mac, right after the push) the Mac App Store
+     build to App Store Connect. If that last step fails, fix it and run
+     `make mas mas-upload` from the release commit.
   2. Create version `x.y.z` on the iOS page and fill in **What's New**, which
      updates must have. Then `make ios-submit BUILD_NUMBER_SUBMIT=…`, with the
      number from the Release run's summary.
-  3. `make mas`, then `make mas-upload`. Create `x.y.z` on the macOS page, with
-     its **What's New**, and submit.
+  3. Create `x.y.z` on the macOS page, with its **What's New**, choose the
+     build `make release` uploaded, and submit.
 
   A store version's number must match `src/package.json`. Build numbers take
   care of themselves.
@@ -343,7 +345,8 @@ fix it, then repeat the upload and submit steps.
 - **Course #1's rule still holds.** Players on an older store version share
   the boards with everyone else, and updates reach them late, so a generator
   change can't assume everyone has it (CLAUDE.md, the invariant).
-- **CI.** The Mac App Store build is made by hand, as Duel Hippo's is. To
-  automate it, model Chip Hippo's `store-mas` job (`../chiphippo`, its
-  `release.yml`); the Makefile already keeps `CSC_LINK` when
-  `MAS_PROVISIONING_PROFILE_BASE64` is set.
+- **CI.** The Mac App Store build is made by `make release` on your Mac, not
+  in CI: the certificates and profile are only in your keychain and
+  `src/packaging/`. To move it to CI, model Chip Hippo's `store-mas` job
+  (`../chiphippo`, its `release.yml`); the Makefile already keeps `CSC_LINK`
+  when `MAS_PROVISIONING_PROFILE_BASE64` is set.
