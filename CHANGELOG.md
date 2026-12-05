@@ -8,7 +8,7 @@ into that version's section, and hippoherd.com shows every version from 1.0.0.
 
 - New from course #17 and tour #3 (Monday 14 December): the yawning hippo, which swallows a ball when its mouth is open and bumps it away when shut
 - New from course #17 and tour #3: the loop-the-loop, which wants a firm putt to go round and rolls a soft one back out
-- New from course #17 and tour #3: banked corners, whose curved rail sweeps a firm putt round
+- New from course #17 and tour #3: banked corners, square corners whose felt rises to the outside like a racetrack's turn and carries a well-paced putt round
 - Rooms: every player needs this version, since Free play courses now have the new obstacles
 - Tests: how putts roll on third-generator courses is pinned, now that course #7 has been played
 - Match server: a request's body is no longer read past the size it may be

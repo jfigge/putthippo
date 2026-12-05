@@ -212,15 +212,14 @@ export const LOOP = {
   aside: 0.36,
   h: 0.5, // the walls' height: a ball in the air above them passes over
 };
-// The banked corner: the rail round a corner's outside is a quarter circle
-// from where the lane comes in to where it goes out, so a firm putt sweeps
-// round with it. Eight straight pieces; their ends by a table, not by
-// Math.cos, so every engine lays the same rail to the last bit.
-const ARC = [
-  1, 0.9807852804032304, 0.9238795325112867, 0.8314696123025452,
-  0.7071067811865476, 0.5555702330196022, 0.38268343236508984,
-  0.19509032201612833, 0,
-];
+// The banked corner: a square corner tile whose felt rises toward its
+// outside, as a racetrack's turn does, about the corner's inside. Level out
+// to `r0` from there, then climbing ever more steeply (a parabola) to
+// `steep` a tile's width out, and on at that into the far corner; eased in
+// (smoothstep) over `blend` from the edges the lane comes in and goes out
+// by, so it meets the felt either side level. The lean turns a firm putt
+// round the corner; a ball that stops on it rolls down to the inside.
+export const BANK = { r0: 1.1, steep: 0.5, blend: 1 };
 
 // The lighthouse (second generator): a square stone base with one door,
 // on a harbour wall that closes the lane, and a striped tower. Whatever
@@ -901,7 +900,7 @@ function layThird(r, o, i, at) {
         !prev.belt &&
         prev.feature !== "structure",
     ],
-    ["curve", 0.18, o.gen >= 4 && !sp && !t.ledge],
+    ["bank", 0.18, o.gen >= 4 && !sp && !t.ledge],
   ];
   const f = pickW(
     r,
@@ -921,9 +920,9 @@ function layThird(r, o, i, at) {
   else if (f === "bowl" || f === "volcano") layBowl(r, t, at, f, d);
   else if (f === "pipe") o.pipes.push(layPipe(r, tiles, i, out));
   else if (f === "loop") o.loops.push(layLoop(r, t, i));
-  else if (f === "curve") {
-    t.feature = "curve";
-    t.curve = { n: ARC.length - 1 };
+  else if (f === "bank") {
+    t.feature = "bank";
+    t.bank = { ...BANK };
   } else o.lay(f, t, at, cross, sp);
   if ((f === "sand" || f === "gate") && r.chance(0.15 + 0.15 * d))
     pairUp(r, o, f, t, at);
@@ -1667,26 +1666,6 @@ function bridgeRails(t, i) {
 function railsOf(tiles) {
   const walls = [];
   tiles.forEach((t, i) => {
-    if (t.curve) {
-      // A banked corner: one curved rail for the two outside ones, a
-      // quarter circle about the corner's inside, from the end of the rail
-      // the lane came in along to the start of the one it goes out by.
-      const [ix, iz] = t.inDir,
-        [ox, oz] = t.outDir;
-      const cx = t.cx + (ox - ix) * HALF,
-        cz = t.cz + (oz - iz) * HALF;
-      const n = t.curve.n;
-      const P = (k) => [
-        cx + TILE * (ix * ARC[n - k] - ox * ARC[k]),
-        cz + TILE * (iz * ARC[n - k] - oz * ARC[k]),
-      ];
-      for (let k = 0; k < n; k++) {
-        const [ax, az] = P(k),
-          [bx, bz] = P(k + 1);
-        walls.push({ ax, az, bx, bz, r: WALL_R, tile: i, arc: true });
-      }
-      return;
-    }
     for (const d of DIRS) {
       if (
         (t.inDir && same(d, [-t.inDir[0], -t.inDir[1]])) ||
@@ -1740,6 +1719,21 @@ function railsOf(tiles) {
             az: mz + s[1] * a0 * k,
             bx: mx + s[0] * a1 * k,
             bz: mz + s[1] * a1 * k,
+            r: WALL_R,
+            tile: i,
+            bank: true,
+          });
+        continue;
+      }
+      if (t.bank) {
+        // Round a banked corner the rails climb with the felt, in four
+        // pieces each, since it rises on a curve.
+        for (let a = -HALF; a < HALF; a += HALF / 2)
+          walls.push({
+            ax: mx + s[0] * a,
+            az: mz + s[1] * a,
+            bx: mx + s[0] * (a + HALF / 2),
+            bz: mz + s[1] * (a + HALF / 2),
             r: WALL_R,
             tile: i,
             bank: true,
@@ -1894,6 +1888,7 @@ export function feltOf(t, x, z) {
   if (t.moguls) return t.level * STEP_H + mogulsAt(t.moguls, x, z)[0];
   if (t.camber) return t.level * STEP_H + camberAt(t, x, z)[0];
   if (t.bowl) return t.level * STEP_H + bowlAt(t.bowl, x, z)[0];
+  if (t.bank) return t.level * STEP_H + bankAt(t, x, z)[0];
   return t.level * STEP_H;
 }
 
@@ -1914,6 +1909,37 @@ function camberAt(t, x, z) {
   const ha = cb.tilt * c * de,
     hc = cb.tilt * e;
   return [cb.tilt * c * e, ha * dx - hc * dz, ha * dz + hc * dx];
+}
+
+// A banked corner's height above the level at (x, z), and its rise along x
+// and z per unit (course.js BANK). s and w are how far in from the edge the
+// lane comes in by and from the one it goes out by; the corner's inside is
+// where both are 0. Square roots and sums only, so every engine agrees.
+function bankAt(t, x, z) {
+  const b = t.bank,
+    [ix, iz] = t.inDir,
+    [ox, oz] = t.outDir;
+  const px = x - (t.cx + (ox - ix) * HALF),
+    pz = z - (t.cz + (oz - iz) * HALF);
+  const s = Math.max(0, px * ix + pz * iz),
+    w = Math.max(0, -(px * ox + pz * oz));
+  const rho = Math.sqrt(s * s + w * w);
+  if (rho <= b.r0) return [0, 0, 0];
+  const k = b.steep / (2 * (TILE - b.r0));
+  const up =
+    rho < TILE
+      ? k * (rho - b.r0) * (rho - b.r0)
+      : k * (TILE - b.r0) * (TILE - b.r0) + b.steep * (rho - TILE);
+  const dup = rho < TILE ? 2 * k * (rho - b.r0) : b.steep;
+  const ease = (v) => {
+    const u = Math.min(1, v / b.blend);
+    return [u * u * (3 - 2 * u), u < 1 ? (6 * u * (1 - u)) / b.blend : 0];
+  };
+  const [es, des] = ease(s),
+    [ew, dew] = ease(w);
+  const hs = (dup * s * es * ew) / rho + up * des * ew,
+    hw = (dup * w * es * ew) / rho + up * es * dew;
+  return [up * es * ew, hs * ix - hw * ox, hs * iz - hw * oz];
 }
 
 // A bowl's or volcano's height above the level at (x, z), and its rise
@@ -2043,6 +2069,10 @@ export function slopeAt(hole, x, z) {
   }
   if (t.bowl) {
     const [, gx, gz] = bowlAt(t.bowl, x, z);
+    return [-gx, -gz];
+  }
+  if (t.bank) {
+    const [, gx, gz] = bankAt(t, x, z);
     return [-gx, -gz];
   }
   return [0, 0];

@@ -72,10 +72,11 @@ Rules that follow:
   2026) brought the yawning hippo (a structure of `kind: "hippo"` whose
   `jaw` is a timetable, `jawAt`: shut, a bumper before its door), the
   loop-the-loop (`hole.loops`; a `tunnel` whose exit is `kind: "loop"`,
-  round if speed² ≥ 5 G r, else back out) and the banked corner (a tile's
-  `curve`: its two outside rails are one arc, `arc: true`, from a table,
-  not Math.cos). Its layouts are tested but not pinned; pin a course's
-  hash and its putts once its first course (#17) has been played.
+  round if speed² ≥ 5 G r, else back out) and the banked corner (a square
+  corner tile's `bank`: its felt rises to the outside about the corner's
+  inside, `bankAt`, through `heightAt` and `slopeAt` as a camber's does).
+  Its layouts are tested but not pinned; pin a course's hash and its putts
+  once its first course (#17) has been played.
 
 ## Layout and modules
 `src/web/scripts/`:

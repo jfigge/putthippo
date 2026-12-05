@@ -45,6 +45,7 @@ import {
   loopTrack,
   LOOP,
   HIPPO,
+  BANK,
   GEN,
 } from "../course.js";
 import {
@@ -936,51 +937,59 @@ const corner = (t) =>
 test("the fourth generator brings the hippo, the loop and the banked corner; the third has none", () => {
   for (const h of third().flat()) {
     assert.equal(h.loops, undefined);
-    assert.ok(!h.tiles.some((t) => t.curve));
+    assert.ok(!h.tiles.some((t) => t.bank));
     assert.ok(!h.structures.some((s) => s.kind === "hippo"));
-    assert.ok(!h.walls.some((w) => w.arc));
   }
   const holes = fourth().flat();
   const n = (see) => holes.filter(see).length;
   const hippos = n((h) => h.structures.some((s) => s.kind === "hippo")),
     loops = n((h) => h.loops.length),
-    curves = n((h) => h.tiles.some((t) => t.curve));
+    curves = n((h) => h.tiles.some((t) => t.bank));
   assert.ok(hippos > 15 && loops > 25 && curves > 100, [hippos, loops, curves]);
   // Now and then, not everywhere: at most one loop a hole.
   assert.ok(loops < holes.length / 5 && hippos < holes.length / 6);
   for (const h of holes) assert.ok(h.loops.length <= 1);
 });
 
-test("a banked corner: one curved rail from the rail in to the rail out", () => {
+test("a banked corner: a square tile, level at its edges in and out, rising to its outside corner", () => {
   let seen = 0;
   for (const h of fourth(GEN4_DAY, GEN4_DAY + 20).flat())
     h.tiles.forEach((t, i) => {
-      if (!t.curve) return;
+      if (!t.bank) return;
       seen++;
-      assert.ok(corner(t) && t.feature === "curve");
-      const arc = h.walls.filter((w) => w.tile === i);
-      assert.equal(arc.length, 8, "nothing but the curve on its tile");
-      // A quarter circle, a tile's width, about the corner's inside.
-      const cx = t.cx + (t.outDir[0] - t.inDir[0]) * (TILE / 2),
-        cz = t.cz + (t.outDir[1] - t.inDir[1]) * (TILE / 2);
-      arc.forEach((w, k) => {
-        for (const [x, z] of [
-          [w.ax, w.az],
-          [w.bx, w.bz],
-        ])
-          assert.ok(Math.abs(Math.hypot(x - cx, z - cz) - TILE) < 1e-9);
-        if (k) assert.deepEqual([w.ax, w.az], [arc[k - 1].bx, arc[k - 1].bz]);
-      });
-      // From the outside end of the edge it comes in by to that of the edge
-      // it goes out by: where the neighbours' rails end.
-      assert.deepEqual(
-        [arc[0].ax, arc[0].az],
-        [cx - t.outDir[0] * TILE, cz - t.outDir[1] * TILE],
-      );
-      assert.deepEqual(
-        [arc[7].bx, arc[7].bz],
-        [cx + t.inDir[0] * TILE, cz + t.inDir[1] * TILE],
-      );
+      assert.ok(corner(t) && t.feature === "bank");
+      assert.deepEqual(t.bank, BANK);
+      const y0 = t.level * STEP_H,
+        H = TILE / 2;
+      const at = (a, o) => [
+        t.cx + t.inDir[0] * a + t.outDir[0] * o,
+        t.cz + t.inDir[1] * a + t.outDir[1] * o,
+      ];
+      const up = (a, o) => heightAt(h, ...at(a, o)) - y0;
+      // Level where the lane comes in and goes out, and round the inside.
+      for (let c = -1.9; c < 2; c += 0.2) {
+        assert.ok(Math.abs(up(-H + 1e-6, c)) < 1e-6, "level coming in");
+        assert.ok(Math.abs(up(c, H - 1e-6)) < 1e-6, "level going out");
+      }
+      assert.equal(up(-1.5, 1.5), 0);
+      // Up toward the outside corner all the way, falling back to the inside.
+      let was = 0;
+      for (let d = -1; d < 1.95; d += 0.1) {
+        const y = up(d, -d);
+        assert.ok(y >= was, "ever higher");
+        was = y;
+        const [sx, sz] = slopeAt(h, ...at(d, -d));
+        if (y > 0)
+          assert.ok(
+            sx * (t.outDir[0] - t.inDir[0]) + sz * (t.outDir[1] - t.inDir[1]) >
+              0,
+          );
+      }
+      assert.ok(was > 1 && was < 1.6, `the corner is ${was} up`);
+      // Its rails are the square's own two, in four pieces each, on the felt.
+      const rails = h.walls.filter((w) => w.tile === i);
+      assert.equal(rails.length, 8);
+      assert.ok(rails.every((w) => w.bank));
     });
   assert.ok(seen > 20, `${seen} banked corners`);
 });

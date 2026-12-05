@@ -372,7 +372,6 @@ export function makeScene(renderer) {
       if (t.belt) group.add(beltMesh(t));
       if (t.bowl) group.add(bowlMarks(t));
     });
-    hole.tiles.forEach((t, i) => t.curve && group.add(curveBed(hole, t, i)));
     for (const l of hole.loops || []) {
       const m = loopMesh(hole, l);
       group.add(m);
@@ -525,7 +524,17 @@ export function makeScene(renderer) {
   // moguls. Alternate tiles take the darker felt, so the lane reads as
   // squares.
   function tileMesh(hole, t, i) {
-    const n = t.moguls ? 96 : t.bowl ? 64 : t.rollers ? 56 : t.camber ? 24 : 1;
+    const n = t.moguls
+      ? 96
+      : t.bowl
+        ? 64
+        : t.rollers
+          ? 56
+          : t.camber
+            ? 24
+            : t.bank
+              ? 32
+              : 1;
     const g = new THREE.BoxGeometry(TILE, 1, TILE, n, 1, n);
     const pos = g.attributes.position;
     for (let v = 0; v < pos.count; v++) {
@@ -1035,27 +1044,6 @@ export function makeScene(renderer) {
       g.add(box(0.08, top, 0.08, mats.steel, 0, top / 2, s * wide));
     g.add(box(0.08, 0.08, wide * 2 + 0.08, mats.steel, 0, top, 0));
     return g;
-  }
-
-  // A banked corner's bed: the corner the curved rail cuts off, raised and
-  // planted, so the lane reads as turning with its rail.
-  function curveBed(hole, t, i) {
-    const arc = hole.walls.filter((w) => w.arc && w.tile === i);
-    const shape = new THREE.Shape();
-    shape.moveTo(arc[0].ax, -arc[0].az);
-    for (const w of arc) shape.lineTo(w.bx, -w.bz);
-    shape.lineTo(
-      t.cx + (t.inDir[0] - t.outDir[0]) * (TILE / 2),
-      -(t.cz + (t.inDir[1] - t.outDir[1]) * (TILE / 2)),
-    );
-    const m = new THREE.Mesh(
-      new THREE.ExtrudeGeometry(shape, { depth: 0.2, bevelEnabled: false }),
-      mats.tee,
-    );
-    m.rotation.x = -Math.PI / 2;
-    m.position.y = t.level * STEP_H;
-    m.receiveShadow = true;
-    return m;
   }
 
   // A windmill sail (course.js SAILS), down its arm (−y) from the hub: a

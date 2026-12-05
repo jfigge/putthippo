@@ -1182,34 +1182,48 @@ test("a loop: fast enough and the ball goes round and on; too slow and it rolls 
   assert.ok(along(back.at.looped) < LOOP.mouth);
 });
 
-test("a banked corner sweeps a firm putt round and on", () => {
-  const clear = (t) => !t.feature && !t.ramp && !t.bridge;
+test("a banked corner turns a putt round and on without touching a rail; a ball left on it rolls down inside", () => {
+  const clear = (t) => t && !t.feature && !t.ramp && !t.bridge;
   const { h, i } = findGen4((h) => {
     const i = h.tiles.findIndex(
-      (t, k) => t.curve && clear(h.tiles[k - 1]) && clear(h.tiles[k + 1]),
+      (t, k) =>
+        t.bank &&
+        clear(h.tiles[k - 1]) &&
+        clear(h.tiles[k + 1]) &&
+        h.tiles[k - 1].level === t.level &&
+        h.tiles[k + 1].level === t.level,
     );
     return i > 0 && { i };
   });
   const t = h.tiles[i],
     pv = h.tiles[i - 1];
   const out = (p) => (p.x - t.cx) * t.outDir[0] + (p.z - t.cz) * t.outDir[1];
-  for (const off of [-1.2, 0, 1.2]) {
+  const on = Math.atan2(t.inDir[1], t.inDir[0]);
+  // Straight at the corner, never aimed round it, on any line.
+  for (const off of [-1.4, -0.7, 0, 0.7, 1.4]) {
     const from = ballAt(pv.cx - t.inDir[1] * off, pv.cz + t.inDir[0] * off);
-    const pt = strike(
-      h,
-      from,
-      quantise(Math.atan2(t.inDir[1], t.inDir[0]), 0.6),
-      0,
-    );
-    let far = -Infinity;
-    while (!pt.done) {
-      step(pt);
-      far = Math.max(far, out(pt));
-    }
-    // Straight at the corner, never aimed round it: onto the next tile.
-    assert.ok(far > TILE / 2 + 1, `off ${off}: got ${far.toFixed(2)} on`);
-    assert.ok(!penalty(pt.result));
+    const { pt, hits } = watch(h, from, quantise(on, 0.35));
+    assert.ok(out(pt) > TILE / 2, `off ${off}: ${out(pt).toFixed(2)} on`);
+    // (Tight to either side, it may brush the lane's own rail.)
+    if (Math.abs(off) < 1)
+      assert.ok(!hits.includes("wall"), `off ${off}: no rail`);
   }
+  // The same putt on the same corner laid flat stops short of the turn.
+  const flat = {
+    ...h,
+    tiles: h.tiles.map((x) => (x === t ? { ...x, bank: undefined } : x)),
+  };
+  const dead = simulate(flat, ballAt(pv.cx, pv.cz), quantise(on, 0.35), 0);
+  assert.ok(out(dead) < TILE / 2);
+  // Set down high on the bank, it can't stay: down to the inside it goes.
+  const high = ballAt(
+    t.cx + (t.inDir[0] - t.outDir[0]) * 1.2,
+    t.cz + (t.inDir[1] - t.outDir[1]) * 1.2,
+  );
+  const y0 = heightAt(h, high.x, high.z);
+  const r = simulate(h, high, quantise(on, 0.01), 0);
+  assert.equal(r.result, "rest");
+  assert.ok(heightAt(h, r.x, r.z) < y0 - 0.3, "it rolled down");
 });
 
 test(
