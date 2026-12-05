@@ -81,6 +81,8 @@ import {
   STRUCT_BACK,
   FACE_R,
   LIGHTHOUSE,
+  BOWL,
+  ERUPT,
 } from "./course.js";
 
 // The ways a putt can end that cost a stroke and put the ball back where it
@@ -530,7 +532,12 @@ function move(putt) {
   }
 
   hitAll(putt, h, k);
-  if (enterDoor(putt) || enterPipe(putt) || board(putt, k)) {
+  if (
+    enterDoor(putt) ||
+    enterPipe(putt) ||
+    enterVolcano(putt) ||
+    board(putt, k)
+  ) {
     putt.ticks++;
     return false;
   }
@@ -782,6 +789,28 @@ function enterPipe(putt) {
   return false;
 }
 
+// Down a volcano's crater (third generator): rolling into its middle, the
+// ball goes in, to be thrown out when the volcano erupts (emerge).
+function enterVolcano(putt) {
+  const t = tileAt(putt.hole, putt.x, putt.z);
+  const v = t?.bowl;
+  if (v?.kind !== "volcano") return false;
+  if (Math.hypot(putt.x - v.x, putt.z - v.z) > v.r * BOWL.crater * 0.5)
+    return false;
+  putt.tunnel = {
+    st: null,
+    exit: { kind: "volcano", v, ticks: ERUPT.wait },
+    left: ERUPT.wait,
+    speed: 0,
+    k: putt.k + putt.ticks,
+  };
+  putt.x = v.x;
+  putt.z = v.z;
+  putt.vx = putt.vz = 0;
+  putt.hits.push("in");
+  return true;
+}
+
 // Out of the exit the door leads to: the back wall, onwards, or a pipe in
 // an earlier rail, backwards. It keeps most of its pace, and always enough
 // to clear the exit.
@@ -826,6 +855,23 @@ function emerge(putt) {
     putt.vz = st.dir[1] * gun.side * 8.5;
     putt.cannon = { st, gun };
     putt.hits.push("cannon");
+    return;
+  }
+  if (exit.kind === "volcano") {
+    // The eruption: up out of the crater and away, whichever way the hole
+    // and the tick it went in say, as random to look at as a cannon's.
+    const { v } = exit;
+    const th = (pick(putt.hole.seed ^ 0x701ca40, k, 3600) / 3600) * 2 * Math.PI;
+    const flight = (2 * ERUPT.rise) / G;
+    const vh = ERUPT.throw / flight;
+    putt.x = v.x;
+    putt.z = v.z;
+    putt.air = true;
+    putt.y = heightAt(putt.hole, v.x, v.z) + 0.05;
+    putt.vy = ERUPT.rise;
+    putt.vx = Math.cos(th) * vh;
+    putt.vz = Math.sin(th) * vh;
+    putt.hits.push("erupt");
     return;
   }
   if (exit.kind === "under") {

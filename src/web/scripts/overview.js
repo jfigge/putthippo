@@ -58,7 +58,7 @@ export function holeBox(h) {
   // is off the lane.
   if (h.structures?.length) y1 += 2.5;
   if (h.blimp) take(h.blimp.from.x, h.blimp.from.z, h.blimp.from.y);
-  // A roller coaster's track humps up and bows out over its ravine.
+  // A roller coaster's track swings out to the side and loops.
   if (h.blimp?.kind === "coaster")
     for (let k = 0; k <= 10; k++) {
       const p = trackAt(h.blimp, k / 10);

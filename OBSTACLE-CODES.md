@@ -13,11 +13,11 @@ generator changes what a code lays out, so run it again after one:
 
 | Code | First hole has |
 | --- | --- |
-| `059894EA` | Bumpers, Sliding gate, Sand, Water, Ramp up, Ramp down, Bridge, Mogul field, Windmill, A door that sends you back (pipe), Bowl |
-| `D7D05775` | Spinner, Jump over a chasm, Pirate ship (with its flag), Cambered tile, Volcano |
-| `E446D2F5` | Rollers, House, Tunnel pipe |
-| `554C0206` | Lighthouse |
-| `E1539A2F` | Barn (three doors) |
+| `75A6FC4E` | Bumpers, Sliding gate, Sand, Water, Ramp up, Mogul field, Barn (three doors), A door that sends you back (pipe), Cambered tile, Bowl |
+| `DD1D70C8` | Spinner, Ramp down, Bridge, Windmill, Volcano, Tunnel pipe |
+| `673AD53B` | Jump over a chasm, Rollers, House |
+| `4F36D194` | Lighthouse |
+| `4E36D001` | Pirate ship (with its flag) |
 
 ## One code for each obstacle
 
@@ -25,29 +25,29 @@ Each with as little else on the hole as could be found.
 
 | Obstacle | Code | Hole |
 | --- | --- | --- |
-| Bumpers | `1116EE85` | 1 |
-| Spinner | `9A6DCFD9` | 1 |
-| Sliding gate | `1116EE85` | 1 |
-| Sand | `2389CFA1` | 1 |
-| Water | `9B89EF27` | 1 |
-| Ramp up | `119D3B03` | 1 |
-| Ramp down | `B4F6FFD4` | 1 |
-| Bridge | `674C8F0C` | 1 |
-| Jump over a chasm | `2B2EAEB1` | 1 |
-| Rollers | `53326615` | 1 |
-| Mogul field | `708562A9` | 1 |
-| Windmill | `704E3877` | 1 |
-| House | `5136D4BA` | 1 |
-| Barn (three doors) | `8FCE8501` | 1 |
-| A door that sends you back (pipe) | `8FCE8501` | 1 |
-| Pirate ship (with its flag) | `4EB4622E` | 1 |
-| Lighthouse | `589D79D4` | 1 |
+| Bumpers | `C35B9D44` | 1 |
+| Spinner | `B6060BF1` | 1 |
+| Sliding gate | `BF81CCCA` | 1 |
+| Sand | `DBCF2DF6` | 1 |
+| Water | `0A14A4E9` | 1 |
+| Ramp up | `0CD4C46F` | 1 |
+| Ramp down | `B79FF41C` | 1 |
+| Bridge | `B5F93FFE` | 1 |
+| Jump over a chasm | `A18E002E` | 1 |
+| Rollers | `730E718A` | 1 |
+| Mogul field | `4848F13D` | 1 |
+| Windmill | `1016ECF2` | 1 |
+| House | `31910376` | 1 |
+| Barn (three doors) | `7FB9F06D` | 1 |
+| A door that sends you back (pipe) | `8A00B013` | 1 |
+| Pirate ship (with its flag) | `A3D91978` | 1 |
+| Lighthouse | `EF3D9C1F` | 1 |
 | Blimp | `4B36CB48` | 3 |
-| Cambered tile | `D3DFCF62` | 1 |
-| Conveyor belt | `5136D4BA` | 3 |
-| Bowl | `18497075` | 1 |
-| Volcano | `4E56069A` | 1 |
-| Tunnel pipe | `83E49BC4` | 1 |
+| Cambered tile | `843837EC` | 1 |
+| Conveyor belt | `5036D327` | 3 |
+| Bowl | `FCB37D75` | 1 |
+| Volcano | `A3DF79AA` | 1 |
+| Tunnel pipe | `F6885ECA` | 1 |
 | Roller coaster | `4736C4FC` | 3 |
 
 Some things never come on a first hole (blimp, conveyor belt, roller coaster): the

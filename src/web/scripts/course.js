@@ -143,22 +143,30 @@ export const CAMBER = { blend: 1.2, tilt: [0.06, 0.11] };
 // is carried and a firm one crosses it.
 export const BELT = { width: [1.4, 2.2], speed: [1.6, 2.4] };
 // A bowl (a dish that gathers the ball to its middle) or a volcano (a cone
-// that sheds it, with a crater a gentle putt can settle in): smooth waves of
+// that sheds it, with a crater at its top that swallows it): smooth waves of
 // (1 + cos), flat and level with the felt at the edge, as moguls are.
 export const BOWL = { r: [1.3, 1.7], depth: [0.22, 0.34], crater: 0.35 };
+// A ball that rolls into a volcano's crater goes down it, and a second
+// later the volcano erupts and throws it out again, `throw` from the
+// middle, which way a hash of the hole and the tick says (physics.js): far
+// enough to come down on the cone, never far enough to fly a rail.
+export const ERUPT = { wait: 120, rise: 5, throw: 1.2 };
 // A tunnel pipe: an open mouth against one rail, facing the tee, that takes
 // a ball under the lane and gives it back out of a pipe in the rail 2 to 4
 // tiles on: a short cut, if you hit the mouth square.
 export const PIPE = { at: -0.6, half: 0.26, len: 1.1, h: 0.5 };
-// The roller coaster: the blimp's loop, but a station at the corner and a
-// car that runs a track over a ravine to the far side. It waits less and
-// runs faster than the blimp, and the track sways and humps on the way.
+// The roller coaster: a loop hole like the blimp's, but its station is in
+// the corner's outside rail, not straight ahead: the track runs out to the
+// side over the grass, through a loop-the-loop, and swings back in to the
+// far side. It waits less and runs faster than the blimp.
 export const COASTER = {
   wait: 170,
   stay: 90,
   speed: 4.5,
   low: 0.3,
-  hump: [1.1, 1.6],
+  hump: [1.0, 1.4], // its two crests, either side of the loop
+  bulge: [3.4, 4.4], // how far out to the side it swings
+  loop: { r: 1.0, span: 0.3 }, // the loop-the-loop: its radius, and its share of the ride
 };
 
 // The lighthouse (second generator): a square stone base with one door,
@@ -728,7 +736,7 @@ function pickLoop(r, d, total, memo) {
 
 // blimpLoop's shape (below) of any size: up `a` tiles to the corner (i),
 // out `w` to the side, up g + 1, and back `w` to the far side (j), straight
-// across g tiles of pond or ravine from i; then on to the cup, turning as it
+// across g tiles (of pond, for the blimp) from i; then on to the cup, turning as it
 // likes, 13 to 15 tiles in all.
 function ringLoop(r, kind) {
   const a = r.int(3, 4);
@@ -782,6 +790,9 @@ function layThird(r, o, i, at) {
   const dir = t.inDir,
     cross = right(dir);
   const sp = isStraight(t);
+  // One tile in seven or so left clear before anything is drawn for it:
+  // 15% fewer things on the lane than the third generator first laid out.
+  if (r.chance(0.15)) return;
   // Never a structure just past a belt: it would hold a ball to its wall.
   if (
     sp &&
@@ -1005,27 +1016,94 @@ function pipeFaces(p) {
   ];
 }
 
-// The coaster's track at f (0 the station … 1 the far side): straight over
-// the ravine but bowed out sideways into the loop, and humped twice.
-export function trackAt(b, f) {
-  const cr = right(b.dir);
-  const sw = b.sway * Math.sin(Math.PI * f);
+// The coaster's way, without its loop, at s (0 the station … 1 the far
+// side): out of the station to the side, round, and in to the far side, a
+// cubic Bézier in plan; over two crests and down into the loop's dip.
+function wayAt(b, s) {
+  const [dx, dz] = b.dir,
+    K = b.bulge,
+    t = 1 - s;
+  const w0 = t * t * t,
+    w1 = 3 * t * t * s,
+    w2 = 3 * t * s * s,
+    w3 = s * s * s;
   const y0 = b.from.y,
     y1 = b.drop.y + COASTER.low;
   return {
-    x: b.from.x + (b.drop.x - b.from.x) * f + cr[0] * sw,
-    z: b.from.z + (b.drop.z - b.from.z) * f + cr[1] * sw,
+    x:
+      w0 * b.from.x +
+      w1 * (b.from.x + dx * K) +
+      w2 * (b.drop.x + dx * K) +
+      w3 * b.drop.x,
+    z:
+      w0 * b.from.z +
+      w1 * (b.from.z + dz * K) +
+      w2 * (b.drop.z + dz * K) +
+      w3 * b.drop.z,
     y:
       y0 +
-      (y1 - y0) * f +
-      b.hump * (Math.sin(Math.PI * f) + 0.45 * Math.sin(3 * Math.PI * f)),
+      (y1 - y0) * s +
+      b.hump * (0.6 * Math.sin(Math.PI * s) + 0.5 * Math.sin(3 * Math.PI * s)),
   };
 }
+
+// The coaster's track at f (0 the station … 1 the far side): its way, with
+// the loop-the-loop in the middle (COASTER.loop.span of f), a circle stood
+// up along the way, leaning a little aside so it clears its own way in.
+export function trackAt(b, f) {
+  const { r: R, span: w } = COASTER.loop;
+  const f0 = (1 - w) / 2;
+  if (f <= f0) return wayAt(b, f / (1 - w));
+  if (f >= f0 + w) return wayAt(b, (f - w) / (1 - w));
+  const p = wayAt(b, 0.5);
+  const [ex, ez] = loopHeading(b);
+  const th = (2 * Math.PI * (f - f0)) / w;
+  const along = R * Math.sin(th),
+    aside = 0.35 * Math.sin(th / 2);
+  return {
+    x: p.x + ex * along + ez * aside,
+    y: p.y + R * (1 - Math.cos(th)),
+    z: p.z + ez * along - ex * aside,
+  };
+}
+// Which way (in plan, a unit vector) the way runs where the loop stands.
+function loopHeading(b) {
+  const a = wayAt(b, 0.49),
+    c = wayAt(b, 0.51);
+  const l = Math.hypot(c.x - a.x, c.z - a.z);
+  return [(c.x - a.x) / l, (c.z - a.z) / l];
+}
+
+// How the car sits at f: forward along the track (t), across it, level
+// (a), and up out of its floor (u), each a unit [x, y, z]. Upside down at
+// the loop's top.
+export function trackFrame(b, f) {
+  const p = trackAt(b, Math.max(0, f - 0.004)),
+    q = trackAt(b, Math.min(1, f + 0.004));
+  let t = [q.x - p.x, q.y - p.y, q.z - p.z];
+  const lt = Math.hypot(...t);
+  t = t.map((v) => v / lt);
+  // Across: level, square to the way in plan; in the loop, square to the
+  // loop's heading throughout, so the car turns over at its top.
+  const { span: w } = COASTER.loop,
+    f0 = (1 - w) / 2;
+  const h = Math.hypot(t[0], t[2]);
+  const [hx, hz] = f > f0 && f < f0 + w ? loopHeading(b) : [t[0] / h, t[2] / h];
+  const a = [hz, 0, -hx];
+  const u = [
+    t[1] * a[2] - t[2] * a[1],
+    t[2] * a[0] - t[0] * a[2],
+    t[0] * a[1] - t[1] * a[0],
+  ];
+  const lu = Math.hypot(...u);
+  return { t, a, u: u.map((v) => v / lu) };
+}
+
 function trackLength(b) {
   let len = 0,
     p = trackAt(b, 0);
-  for (let k = 1; k <= 40; k++) {
-    const q = trackAt(b, k / 40);
+  for (let k = 1; k <= 200; k++) {
+    const q = trackAt(b, k / 200);
     len += Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z);
     p = q;
   }
@@ -1154,7 +1232,12 @@ function makeBlimp(r, tiles, loop, gen = 1) {
   const { i, j } = loop;
   const t = tiles[i],
     u = tiles[j];
-  const d = t.inDir;
+  // The blimp's ramp is straight ahead at the corner; the coaster's is in
+  // the corner's outside rail, so its track runs out to the side.
+  const d =
+    gen >= 3 && loop.kind === "coaster"
+      ? [-t.outDir[0], -t.outDir[1]]
+      : t.inDir;
   t.feature = "blimp";
   u.landing = true;
   // Off the middle by a ball's width or more: a straight shot, but aimed.
@@ -1192,8 +1275,7 @@ function makeBlimp(r, tiles, loop, gen = 1) {
     if (loop.kind === "coaster") {
       const C = COASTER;
       b.kind = "coaster";
-      // The track bows out over the ravine, into the loop, and humps.
-      b.sway = loop.s * r.range(0.5, 1.0);
+      b.bulge = r.range(...C.bulge);
       b.hump = r.range(...C.hump);
       b.wait = C.wait;
       b.stay = C.stay;
@@ -1525,8 +1607,9 @@ function scenery(r, hole, gen = 1) {
           Math.abs(t.cx - x) < TILE * 1.05 && Math.abs(t.cz - z) < TILE * 1.05,
       );
     if (near) continue;
-    // Nothing standing in the blimp's pond or the coaster's ravine (from
-    // the third generator: the first two's courses keep their scenery).
+    // Nothing standing in the blimp's pond or under the coaster's track
+    // (from the third generator: the first two's courses keep their
+    // scenery).
     if (gen >= 3 && hole.blimp && underWay(hole.blimp, x, z)) continue;
     const roll = r.next();
     out.push({
@@ -1540,9 +1623,17 @@ function scenery(r, hole, gen = 1) {
   return out;
 }
 
-// Is (x, z) within the pond or ravine under a blimp's or coaster's way
-// across (scene.js draws it 2.2 to 2.4 either side of the way)?
+// Is (x, z) under a coaster's track, or within the pond under a blimp's
+// way across (scene.js draws it 2.2 to 2.4 either side of the way)?
 function underWay(b, x, z) {
+  if (b.kind === "coaster") {
+    // Under the track, anywhere along it.
+    for (let k = 0; k <= 40; k++) {
+      const p = trackAt(b, k / 40);
+      if (Math.hypot(p.x - x, p.z - z) < 2.2) return true;
+    }
+    return false;
+  }
   const ex = b.drop.x - b.from.x,
     ez = b.drop.z - b.from.z;
   const l2 = ex * ex + ez * ez;
@@ -1829,6 +1920,7 @@ export function blimpAt(b, k) {
       u,
       ...trackAt(b, f),
       f,
+      up: trackFrame(b, f).u,
       toFar: leg === "dock" ? W - p + F : 0,
     };
   const y0 = b.from.y,

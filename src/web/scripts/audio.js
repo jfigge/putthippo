@@ -164,6 +164,12 @@ export const sfx = {
     tone(110, 0.22, { type: "sawtooth", vol: 0.06, slide: 1.2 });
     noise(0.2, { vol: 0.05, freq: 400, q: 2 });
   },
+  // A volcano erupting: a deep rumble and a burst.
+  erupt: () => {
+    noise(0.7, { vol: 0.45, freq: 140, q: 0.7, sweep: 0.6 });
+    tone(70, 0.5, { type: "sine", vol: 0.4, slide: 0.6 });
+    noise(0.3, { vol: 0.2, freq: 1200, q: 1, sweep: 1.5, delay: 0.05 });
+  },
   // Out of a tunnel pipe: a hollow gulp, rising.
   spout: () => {
     tone(200, 0.16, { type: "sine", vol: 0.3, slide: 2.2 });

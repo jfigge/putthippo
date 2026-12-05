@@ -39,6 +39,7 @@ import {
   LIGHTHOUSE,
   STRUCT_BACK,
   STRUCT_FRONT,
+  ERUPT,
 } from "../course.js";
 import { daySeed } from "../daily.js";
 import { hash } from "../rng.js";
@@ -936,6 +937,37 @@ test("a volcano turns a ball aside", () => {
   const r = simulate(h, ballAt(0.25, -1.2), north(0.22), 0);
   const plain = simulate(lane(4), ballAt(0.25, -1.2), north(0.22), 0);
   assert.ok(Math.abs(r.x - 0.25) > 0.4 && Math.abs(plain.x - 0.25) < 0.01);
+});
+
+test("a volcano swallows a ball that reaches its crater, and erupts it a second later", () => {
+  const h = lane(4);
+  const v = { kind: "volcano", x: 0, z: -TILE, r: 1.6, depth: 0.35 };
+  h.tiles[1].bowl = v;
+  const outs = [];
+  for (let p = 0.2; p <= 0.6; p += 0.02) {
+    const pt = strike(h, ballAt(0, -1.2), north(p), 0);
+    let inAt = null,
+      outAt = null;
+    while (!pt.done) {
+      step(pt);
+      if (pt.hits.includes("in")) inAt = pt.ticks;
+      if (pt.hits.includes("erupt")) {
+        outAt = pt.ticks;
+        assert.ok(pt.air && pt.vy > 0, "thrown up");
+      }
+      if (pt.tunnel) assert.deepEqual([pt.x, pt.z], [v.x, v.z]);
+    }
+    if (inAt == null) continue;
+    assert.equal(outAt - inAt, ERUPT.wait);
+    outs.push([pt.x, pt.z]);
+  }
+  assert.ok(outs.length >= 2, "some putts reach the crater");
+  // Each comes out its own way (a hash of the hole and the tick), and
+  // ends off the crater.
+  for (const [x, z] of outs) assert.ok(Math.hypot(x - v.x, z - v.z) > 0.6);
+  assert.ok(
+    new Set(outs.map(([x, z]) => `${x.toFixed(1)},${z.toFixed(1)}`)).size > 1,
+  );
 });
 
 test("a tunnel pipe swallows a ball and gives it back tiles on", () => {

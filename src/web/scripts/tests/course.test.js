@@ -39,6 +39,7 @@ import {
   SAILS,
   beltAt,
   trackAt,
+  trackFrame,
 } from "../course.js";
 import {
   daySeed,
@@ -669,8 +670,8 @@ test("course #7 is the third generator's course #7", () => {
     PINNED_WEEK1,
   );
 });
-const PINNED_DAY7 = 3427512656;
-const PINNED_WEEK1 = 1453877240;
+const PINNED_DAY7 = 313074360;
+const PINNED_WEEK1 = 2462276510;
 
 test("a third-generator hole is the same alone as in its round", () => {
   const same = (a, b) => JSON.stringify(a, drop) === JSON.stringify(b, drop);
@@ -714,27 +715,30 @@ test("a round has at most one blimp and one roller coaster, and has both", () =>
 
 test("the third generator lays out more kinds of thing, more evenly", () => {
   const tally = (gen) => {
-    let bare = 0,
-      mid = 0,
+    let things = 0,
+      holes = 0,
       kinds = 0,
       top = 0;
     for (let day = 7; day <= 46; day++) {
       const count = {};
-      for (const h of makeRound(daySeed(day), 9, 0, gen))
-        for (const t of h.tiles.slice(1, -1)) {
-          mid++;
-          if (!t.feature) bare += !t.ramp;
-          else count[t.feature] = (count[t.feature] || 0) + 1;
-        }
+      for (const h of makeRound(daySeed(day), 9, 0, gen)) {
+        holes++;
+        for (const t of h.tiles.slice(1, -1))
+          if (t.feature) {
+            things++;
+            count[t.feature] = (count[t.feature] || 0) + 1;
+          }
+      }
       const v = Object.values(count);
       kinds += v.length;
       top += Math.max(...v) / v.reduce((a, b) => a + b, 0);
     }
-    return { bare: bare / mid, kinds, top };
+    return { things: things / holes, kinds, top };
   };
   const g2 = tally(2),
     g3 = tally(3);
-  assert.ok(g3.bare < g2.bare, "fewer bare tiles");
+  // A tile in seven is thinned out, but on longer holes: still more a hole.
+  assert.ok(g3.things > g2.things * 1.1, "more things a hole");
   assert.ok(g3.kinds > g2.kinds * 1.3, "more kinds a round");
   assert.ok(g3.top < g2.top, "the commonest is less common");
 });
@@ -841,10 +845,27 @@ test("a roller coaster runs its track from the station to the far side", () => {
         e = trackAt(b, 1);
       assert.ok(Math.hypot(s.x - b.from.x, s.z - b.from.z) < 1e-9);
       assert.ok(Math.hypot(e.x - b.drop.x, e.z - b.drop.z) < 1e-9);
-      for (let k = 0; k <= 20; k++) {
-        const p = trackAt(b, k / 20);
+      // Its station is in the corner's other outside rail, not straight
+      // ahead as the blimp's is: the track runs out to the side, over no
+      // other tile, and turns over once on its loop.
+      const t = h.tiles[b.tile];
+      assert.deepEqual(b.dir, [-t.outDir[0], -t.outDir[1]]);
+      let out = 0,
+        over = false;
+      for (let k = 0; k <= 100; k++) {
+        const f = k / 100,
+          p = trackAt(b, f);
         assert.ok([p.x, p.y, p.z].every(Number.isFinite) && p.y > 0);
+        const u = tileAt(h, p.x, p.z);
+        assert.ok(!u || u === t || u === h.tiles[b.to], "over another tile");
+        out = Math.max(
+          out,
+          (p.x - b.from.x) * b.dir[0] + (p.z - b.from.z) * b.dir[1],
+        );
+        over ||= trackFrame(b, f).u[1] < -0.9;
       }
+      assert.ok(out > 1.5, `out to the side by ${out}`);
+      assert.ok(over, "upside down at the top of its loop");
       // A full turn of its timetable, and it is where it was.
       const a = blimpAt(b, 100),
         c = blimpAt(b, 100 + b.period);

@@ -774,6 +774,7 @@ export function boot({ createRenderer, w = window }) {
         if (mine || h === "ball" || h === "cannon") (sfx[h] || sfx.wall)();
       const b = bodyOf(G.ls.world, e.seat);
       if (e.hits.includes("cannon")) cannonFired(b, mine);
+      if (e.hits.includes("erupt")) view.erupt(b.x, b.y, b.z);
       if (mine) hitMessages(e.hits);
       return;
     }
@@ -1517,6 +1518,8 @@ export function boot({ createRenderer, w = window }) {
       msg("Lights out!", "wherever the lamp was pointing", 1300, true);
     if (hits.includes("spout"))
       msg("Down the pipe!", "and out further on", 1300, true);
+    if (hits.includes("erupt"))
+      msg("Eruption!", "it goes where it likes", 1300, true);
   }
 
   function tick() {
@@ -1525,6 +1528,8 @@ export function boot({ createRenderer, w = window }) {
       step(G.putt);
       for (const h of G.putt.hits) (sfx[h] || sfx.wall)();
       if (G.putt.hits.includes("cannon")) cannonFired(G.putt, true);
+      if (G.putt.hits.includes("erupt"))
+        view.erupt(G.putt.x, G.putt.y, G.putt.z);
       hitMessages(G.putt.hits);
       if (G.putt.done) settled(G.putt);
     }
@@ -1538,6 +1543,8 @@ export function boot({ createRenderer, w = window }) {
       if (gh.putt) {
         step(gh.putt);
         if (gh.putt.hits.includes("cannon")) cannonFired(gh.putt, false);
+        if (gh.putt.hits.includes("erupt"))
+          view.erupt(gh.putt.x, gh.putt.y, gh.putt.z);
         if (gh.putt.done) {
           const s = gh.shots[gh.idx++];
           gh.ball = ballAt(s.x, s.z);
@@ -1607,8 +1614,9 @@ export function boot({ createRenderer, w = window }) {
       z = p ? p.z : b.z;
     // Aboard the blimp it rides in the gondola, above the felt; in the air
     // it is where the physics has it.
-    const y = p?.ride
-      ? blimpAt(G.hole.blimp, p.k + p.ticks).y + 0.22
+    const at = p?.ride && blimpAt(G.hole.blimp, p.k + p.ticks);
+    const y = at
+      ? at.y + 0.22 * (at.up ? at.up[1] : 1)
       : p?.air
         ? p.y
         : heightAt(G.hole, x, z);

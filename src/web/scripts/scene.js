@@ -52,6 +52,8 @@ import {
   LIGHTHOUSE,
   blimpAt,
   trackAt,
+  trackFrame,
+  COASTER,
   flagAt,
   lampAngle,
   BOWL,
@@ -261,14 +263,18 @@ export function makeScene(renderer) {
     }),
     hippoDark: new THREE.MeshLambertMaterial({ color: 0x5d5d82 }),
     // The third generator's: a bowl's white lip, a volcano's crater rock,
-    // the coaster's red rails and its ravine.
+    // the coaster's red rails, and the lava a volcano throws.
     lipLine: new THREE.MeshLambertMaterial({ color: 0xf4f1e6 }),
     crater: new THREE.MeshLambertMaterial({
       color: 0x6a3a26,
       emissive: 0x3a1206,
     }),
     track: new THREE.MeshLambertMaterial({ color: 0xd8342c }),
-    ravine: new THREE.MeshLambertMaterial({ color: 0x4a3c30 }),
+    lava: new THREE.MeshBasicMaterial({
+      color: 0xff4d00,
+      transparent: true,
+      opacity: 1,
+    }),
   };
 
   let group = null;
@@ -1302,17 +1308,52 @@ export function makeScene(renderer) {
       puffs.push(m);
     }
   }
+  // A volcano's eruption, at its crater (x, y, z): a column of smoke, and
+  // gobbets of lava thrown up and falling back all round. Only the picture.
+  function erupt(x, y, z) {
+    for (let i = 0; i < 8; i++) {
+      const m = new THREE.Mesh(puffGeo, mats.smoke.clone());
+      m.position.set(x, y + 0.1, z);
+      const a = i * 2.4;
+      m.userData = {
+        v: [Math.cos(a) * 0.3, 1.6 + i * 0.25, Math.sin(a) * 0.3],
+        life: 0,
+      };
+      scene.add(m);
+      puffs.push(m);
+    }
+    for (let i = 0; i < 14; i++) {
+      const m = new THREE.Mesh(puffGeo, mats.lava.clone());
+      m.position.set(x, y + 0.05, z);
+      const a = i * 2.39996,
+        out = 0.8 + (i % 4) * 0.45;
+      m.userData = {
+        v: [Math.cos(a) * out, 3.2 + (i % 5) * 0.5, Math.sin(a) * out],
+        life: 0,
+        lava: true,
+      };
+      m.scale.setScalar(0.5);
+      scene.add(m);
+      puffs.push(m);
+    }
+  }
   function puffTick(dt) {
     for (let i = puffs.length - 1; i >= 0; i--) {
       const m = puffs[i],
         u = m.userData;
       u.life += dt;
+      if (u.lava) u.v[1] -= 9 * dt;
       m.position.x += u.v[0] * dt;
       m.position.y += u.v[1] * dt;
       m.position.z += u.v[2] * dt;
-      m.scale.setScalar(1 + u.life * 3);
-      m.material.opacity = Math.max(0, 0.8 - u.life * 1.1);
-      if (u.life > 0.75) {
+      // Lava glows whole as it flies and fades only as it comes down.
+      if (u.lava)
+        m.material.opacity = Math.max(0, Math.min(1, (0.85 - u.life) / 0.3));
+      else {
+        m.scale.setScalar(1 + u.life * 3);
+        m.material.opacity = Math.max(0, 0.8 - u.life * 1.1);
+      }
+      if (u.life > (u.lava ? 0.85 : 0.75)) {
         scene.remove(m);
         m.material.dispose();
         puffs.splice(i, 1);
@@ -1320,10 +1361,11 @@ export function makeScene(renderer) {
     }
   }
 
-  // ── The blimp ──────────────────────────────────────────────────────────────
+  // ── The blimp and the coaster ──────────────────────────────────────────────
   // The ramp up to the rail, the dock beyond it, a pond under the route,
   // and the blimp itself (animated by the timetable). The ledge needs no
   // drawing: the next tile is simply a level lower.
+
   // The ramp up to the blimp's dock or the coaster's station, the pier
   // beyond the rail, and the barrier across its mouth (up while the blimp or
   // the car is away).
@@ -1437,46 +1479,31 @@ export function makeScene(renderer) {
     live.blimp = { b, mesh: bl, bar };
   }
 
-  // The roller coaster: its station (rampParts), a ravine under the way
-  // across, the track on posts, and the car, placed by the timetable.
+  // The roller coaster: its station (rampParts) in the corner's outside
+  // rail, the track out over the grass and through its loop-the-loop on
+  // posts, and the car, placed by the timetable.
   function coasterParts(hole, b) {
     const bar = rampParts(hole, b);
-    const mx = (b.from.x + b.drop.x) / 2,
-      mz = (b.from.z + b.drop.z) / 2;
-    const len = Math.hypot(b.drop.x - b.from.x, b.drop.z - b.from.z);
-    const rg = new THREE.Group();
-    rg.position.set(mx, BASE_Y + 0.02, mz);
-    rg.rotation.y = -Math.atan2(b.drop.z - b.from.z, b.drop.x - b.from.x);
-    for (const [sx, sz, mat, y] of [
-      [len / 2 + 1.4, 2.2, mats.ravine, 0],
-      [len / 2 + 0.6, 1.2, mats.deep, 0.01],
-    ]) {
-      const m = new THREE.Mesh(new THREE.CircleGeometry(1, 40), mat);
-      m.rotation.x = -Math.PI / 2;
-      m.scale.set(sx, sz, 1);
-      m.position.y = y;
-      m.receiveShadow = true;
-      rg.add(m);
-    }
-    group.add(rg);
-
     // Two rails either side of the track's line, ties across, and a post
-    // down to the grass every few ties.
-    const N = 48,
+    // down to the grass every few ties (none inside the loop).
+    const N = 120,
       pts = [];
-    for (let k = 0; k <= N; k++) pts.push(trackAt(b, k / N));
-    const side = (k) => {
-      const a = pts[Math.max(0, k - 1)],
-        c = pts[Math.min(N, k + 1)];
-      const l = Math.hypot(c.x - a.x, c.z - a.z) || 1;
-      return [-(c.z - a.z) / l, (c.x - a.x) / l];
-    };
+    for (let k = 0; k <= N; k++) {
+      const f = k / N;
+      pts.push({ f, p: trackAt(b, f), fr: trackFrame(b, f) });
+    }
+    const { span } = COASTER.loop,
+      f0 = (1 - span) / 2;
     for (const s of [-0.22, 0.22]) {
       const curve = new THREE.CatmullRomCurve3(
-        pts.map((p, k) => {
-          const [nx, nz] = side(k);
-          return new THREE.Vector3(p.x + nx * s, p.y, p.z + nz * s);
-        }),
+        pts.map(
+          ({ p, fr }) =>
+            new THREE.Vector3(
+              p.x + fr.a[0] * s,
+              p.y + fr.a[1] * s,
+              p.z + fr.a[2] * s,
+            ),
+        ),
       );
       const rail = new THREE.Mesh(
         new THREE.TubeGeometry(curve, N * 2, 0.035, 6),
@@ -1485,12 +1512,21 @@ export function makeScene(renderer) {
       rail.castShadow = true;
       group.add(rail);
     }
-    pts.forEach((p, k) => {
-      const [nx, nz] = side(k);
-      const tie = box(0.06, 0.04, 0.56, mats.hullDark, p.x, p.y - 0.04, p.z);
-      tie.rotation.y = -Math.atan2(nz, nx) + Math.PI / 2;
+    const basis = new THREE.Matrix4();
+    const vec = (v) => new THREE.Vector3(...v);
+    pts.forEach(({ f, p, fr }, k) => {
+      if (k % 2) return;
+      // Under the rails, square across them: x along, y up, z across.
+      const tie = box(0.06, 0.04, 0.56, mats.hullDark, 0, 0, 0);
+      tie.position.set(
+        p.x - fr.u[0] * 0.04,
+        p.y - fr.u[1] * 0.04,
+        p.z - fr.u[2] * 0.04,
+      );
+      basis.makeBasis(vec(fr.t), vec(fr.u), vec(fr.a).negate());
+      tie.quaternion.setFromRotationMatrix(basis);
       group.add(tie);
-      if (k % 4 === 2) {
+      if (k % 8 === 4 && (f < f0 - 0.02 || f > f0 + span + 0.02)) {
         const post = new THREE.Mesh(
           new THREE.CylinderGeometry(0.05, 0.07, p.y - BASE_Y, 6),
           mats.steel,
@@ -1500,8 +1536,21 @@ export function makeScene(renderer) {
         group.add(post);
       }
     });
+    // The loop's own legs: two posts either side of it.
+    const foot = trackAt(b, f0),
+      fr0 = trackFrame(b, f0);
+    for (const s of [-0.5, 0.5]) {
+      const x = foot.x + fr0.a[0] * s,
+        z = foot.z + fr0.a[2] * s;
+      const leg = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.06, 0.08, foot.y - BASE_Y, 6),
+        mats.steel,
+      );
+      leg.position.set(x, (foot.y + BASE_Y) / 2 - 0.05, z);
+      group.add(leg);
+    }
 
-    // The car: modelled along +z, so lookAt turns it down the track.
+    // The car: modelled along +z, up +y, so the track's frame turns it.
     const car = new THREE.Group();
     car.add(box(0.62, 0.26, 0.95, mats.track, 0, 0.13, 0));
     car.add(box(0.64, 0.04, 0.97, mats.trim, 0, 0.27, 0));
@@ -2015,6 +2064,10 @@ export function makeScene(renderer) {
 
   // Moving parts and the flag, at hole tick k.
   let lastT = 0;
+  const carBasis = new THREE.Matrix4(),
+    carA = new THREE.Vector3(),
+    carU = new THREE.Vector3(),
+    carT = new THREE.Vector3();
   function animate(k, t) {
     puffTick(Math.min(0.1, Math.max(0, t - lastT)));
     lastT = t;
@@ -2029,12 +2082,17 @@ export function makeScene(renderer) {
       const { b, mesh, bar, coaster } = live.blimp;
       const at = blimpAt(b, k);
       if (coaster) {
-        // On the rails, nose down the track (back the way, coming home).
+        // On the rails in the track's frame: nose along it (back the way,
+        // coming home), floor down to the rails, over at the loop's top.
         mesh.position.set(at.x, at.y, at.z);
-        const ahead = at.leg === "back" ? -0.02 : 0.02;
-        const q = trackAt(b, Math.min(1, Math.max(0, at.f + ahead)));
-        if (Math.hypot(q.x - at.x, q.z - at.z) > 1e-6)
-          mesh.lookAt(q.x, q.y, q.z);
+        const fr = trackFrame(b, at.f);
+        const back = at.leg === "back" ? -1 : 1;
+        carBasis.makeBasis(
+          carA.set(...fr.a).multiplyScalar(back),
+          carU.set(...fr.u),
+          carT.set(...fr.t).multiplyScalar(back),
+        );
+        mesh.quaternion.setFromRotationMatrix(carBasis);
       } else
         // The gondola's floor at the timetable's height; a gentle bob.
         mesh.position.set(at.x, at.y - 0.02 + Math.sin(t * 1.3) * 0.03, at.z);
@@ -2179,6 +2237,7 @@ export function makeScene(renderer) {
     hideMark,
     animate,
     puff,
+    erupt,
     occlude,
     resize,
   };
