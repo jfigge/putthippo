@@ -10,8 +10,9 @@ into that version's section, and hippoherd.com shows every version from 1.0.0.
 - Third generator: today's course from #7 and the weekly tour from week #1; Free play takes it
 - Longer holes (9–15 squares), in shapes of their own: long straights, switchbacks and S-bends
 - Fewer repeats: a round leans away from what it has laid out; one blimp hole a round at most, its loop of varied size
-- Busier holes, but not crowded: about six things a hole, and now and then two on one square (posts and sand, a gate before water, posts by a belt)
-- Cambered squares, conveyor belts, bowls, and tunnel pipes that take you under the lane
+- Busier holes, but not crowded: about six things a hole, and now and then two on one square (posts and sand, a gate before water)
+- Cambered squares, bowls, and tunnel pipes that take you under the lane
+- Conveyor belts: a square in the middle of the lane grips the ball and throws it off the end at the belt's speed plus its own; one running back toward the tee can be beaten with a firm putt, or gone round
 - Volcanoes: roll into the crater and a second later it erupts, throwing the ball out whichever way it likes
 - Roller coaster: board from the corner's side rail, ride out over the grass and round a loop-the-loop, or go the long way round
 - Blimp ramp: the felt rises where the ramp is drawn (new courses)

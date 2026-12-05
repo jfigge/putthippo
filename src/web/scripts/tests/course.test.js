@@ -38,6 +38,7 @@ import {
   LANE_HALF,
   SAILS,
   beltAt,
+  BELT,
   trackAt,
   trackFrame,
 } from "../course.js";
@@ -670,8 +671,8 @@ test("course #7 is the third generator's course #7", () => {
     PINNED_WEEK1,
   );
 });
-const PINNED_DAY7 = 313074360;
-const PINNED_WEEK1 = 2462276510;
+const PINNED_DAY7 = 2957570537;
+const PINNED_WEEK1 = 3833584517;
 
 test("a third-generator hole is the same alone as in its round", () => {
   const same = (a, b) => JSON.stringify(a, drop) === JSON.stringify(b, drop);
@@ -799,21 +800,30 @@ test("cambers, bowls and volcanoes: slope agrees with height, and meet the felt 
   assert.ok(seen.camber > 5 && seen.bowl > 5 && seen.volcano > 5);
 });
 
-test("belts run along the lane, inside its rails", () => {
+test("belts are squares in the middle of their tiles, running along the lane", () => {
   let belts = 0;
+  const s = BELT.size * LANE_HALF;
   for (const r of third(7, 30))
     for (const h of r)
       for (const t of h.tiles) {
         if (!t.belt) continue;
         belts++;
         const b = t.belt;
-        assert.ok(b.c0 >= -LANE_HALF - 1e-9 && b.c1 <= LANE_HALF + 1e-9);
+        assert.deepEqual([b.c0, b.c1, b.a0, b.a1], [-s, s, -s, s]);
         assert.ok(
           Math.abs(b.dir[0] * t.inDir[0] + b.dir[1] * t.inDir[1]) === 1,
         );
-        const mid = (b.c0 + b.c1) / 2;
-        const v = beltAt(h, t.cx - t.inDir[1] * mid, t.cz + t.inDir[0] * mid);
-        assert.ok(v && Math.abs(Math.hypot(...v) - b.speed) < 1e-9);
+        // On it in the middle; off it in the strip of felt round it.
+        const [dx, dz] = t.inDir;
+        const pt = (a, c) => [t.cx + dx * a - dz * c, t.cz + dz * a + dx * c];
+        assert.equal(beltAt(h, ...pt(0, 0)), b);
+        for (const [a, c] of [
+          [0, s + 0.1],
+          [0, -s - 0.1],
+          [s + 0.1, 0],
+          [-s - 0.1, 0],
+        ])
+          assert.equal(beltAt(h, ...pt(a, c)), null);
       }
   assert.ok(belts > 5);
 });

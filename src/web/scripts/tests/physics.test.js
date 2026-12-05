@@ -40,6 +40,8 @@ import {
   STRUCT_BACK,
   STRUCT_FRONT,
   ERUPT,
+  BELT,
+  LANE_HALF,
 } from "../course.js";
 import { daySeed } from "../daily.js";
 import { hash } from "../rng.js";
@@ -897,27 +899,67 @@ test("a camber curves the ball downhill, and a ball on it runs to the low rail",
   assert.ok(still.x < -LANE_IN + BALL_R + 0.05, "against the low rail");
 });
 
-test("a belt carries a soft putt on, and sends one back", () => {
+test("a belt grips a ball, carries it straight along at its speed plus the ball's, and throws it off the end", () => {
+  const S = BELT.size * LANE_HALF;
   const belt = (dir, speed) => {
     const h = lane(4);
-    h.tiles[1].belt = { dir, c0: -LANE_IN, c1: LANE_IN, speed };
+    h.tiles[1].belt = { dir, c0: -S, c1: S, a0: -S, a1: S, speed };
     return h;
   };
-  // A putt that on plain felt stops on the belt's tile.
-  const shot = north(0.2);
-  const plain = simulate(lane(4), ballAt(0, 1), shot, 0);
-  assert.ok(plain.z < -2 && plain.z > -6, `${plain.z}`);
-  const on = simulate(belt([0, -1], 2), ballAt(0, 1), shot, 0);
-  assert.ok(on.z < -6, "carried off the far end");
-  const back = simulate(belt([0, 1], 2.4), ballAt(0, 1), shot, 0);
-  assert.ok(back.z > -2, "carried back off the near end");
-  const firm = simulate(belt([0, 1], 2.4), ballAt(0, 1), north(0.45), 0);
-  assert.ok(firm.z < -6, "a firm putt crosses it");
+  // Where a putt comes on and goes off the belt (on tile 1, around z =
+  // -TILE), and how fast each way.
+  const ride = (h, ball, shot) => {
+    const p = strike(h, ball, shot, 0);
+    let on = null,
+      off = null;
+    while (!p.done) {
+      const was = p.belt,
+        vz = p.vz;
+      step(p);
+      // As it came on: before the belt took hold.
+      if (!was && p.belt) on = { vz };
+      if (was && !p.belt) off = { vx: p.vx, vz: p.vz, x: p.x, z: p.z };
+    }
+    return { on, off, p };
+  };
+  // A soft putt that on plain felt would stop on the belt.
+  const shot = north(0.15);
+  const plain = simulate(lane(4), ballAt(0, -1.5), shot, 0);
+  assert.ok(plain.z < -TILE + S && plain.z > -TILE - S, `${plain.z}`);
+
+  // Toward the cup: carried off the far end, at the belt's speed and the
+  // ball's own, added.
+  const fwd = ride(belt([0, -1], 3.5), ballAt(0, -1.5), shot);
+  assert.ok(fwd.off && fwd.off.z < -TILE - S + 0.1, "off the far end");
+  const want = 3.5 - fwd.on.vz;
+  assert.ok(Math.abs(-fwd.off.vz - want) < 0.05, `${-fwd.off.vz} vs ${want}`);
+  assert.ok(fwd.p.z < plain.z - 3, "much further than on plain felt");
+
+  // Toward the tee: a putt slower than the belt is sent back off the near
+  // end; one faster than it gets across, slowed.
+  const back = ride(belt([0, 1], 3.5), ballAt(0, -1.5), shot);
+  assert.ok(back.off.z > -TILE + S - 0.1 && back.off.vz > 0, "sent back");
+  const firm = ride(belt([0, 1], 3.5), ballAt(0, -1.5), north(0.6));
+  assert.ok(firm.off.z < -TILE - S + 0.1 && firm.off.vz < 0, "got across");
+  assert.ok(Math.abs(firm.off.vz - (firm.on.vz + 3.5)) < 0.05);
+
+  // Gripped: a ball that comes on at a slant leaves straight.
+  const slant = ride(
+    belt([0, -1], 3.5),
+    ballAt(-0.4, -1.5),
+    quantise(-1.35, 0.2),
+  );
+  assert.ok(Math.abs(slant.off.vx) < 0.02, `${slant.off.vx}`);
+
+  // The strip beside it goes round it.
+  const by = ride(belt([0, 1], 3.5), ballAt(S + 0.2, -1.5), shot);
+  assert.equal(by.on, null);
+
   // Anything on a belt is a function of the putt alone: it replays.
-  const again = simulate(belt([0, 1], 2.4), ballAt(0, 1), shot, 0);
+  const again = ride(belt([0, 1], 3.5), ballAt(0, -1.5), shot).p;
   assert.deepEqual(
     [again.x, again.z, again.ticks],
-    [back.x, back.z, back.ticks],
+    [back.p.x, back.p.z, back.p.ticks],
   );
 });
 

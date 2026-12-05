@@ -137,11 +137,15 @@ export const MOGULS = { size: 1.5, wave: [0.75, 0.96], amp: [0.12, 0.19] };
 // end of the tile, so it meets the felt either side level. Below about
 // ROLL / G (0.10) a ball can stop on the slope; steeper, it always runs down.
 export const CAMBER = { blend: 1.2, tilt: [0.06, 0.11] };
-// A conveyor belt: a band of moving felt along the lane, rail to rail or
-// against one rail, running on toward the cup or back toward the tee. The
-// felt's resistance drags a ball toward the belt's own speed, so a soft putt
-// is carried and a firm one crosses it.
-export const BELT = { width: [1.4, 2.2], speed: [1.6, 2.4] };
+// A conveyor belt: a square of moving felt in the middle of its tile, `size`
+// of the lane's width each way, with a strip of still felt all round it,
+// running on toward the cup or back toward the tee. It grips a ball that
+// rolls onto it (physics.js): the ball's own speed along the belt, plus
+// the belt's, is what it is carried at, `grip` of the way there each tick,
+// straight along the belt and out of its end. So a belt toward the cup
+// adds its speed to a putt; one toward the tee takes it away, and sends
+// back any putt slower than itself. The strips beside it go round it.
+export const BELT = { size: 0.8, speed: [3.2, 4.2], grip: 0.12, least: 0.6 };
 // A bowl (a dish that gathers the ball to its middle) or a volcano (a cone
 // that sheds it, with a crater at its top that swallows it): smooth waves of
 // (1 + cos), flat and level with the felt at the edge, as moguls are.
@@ -845,10 +849,7 @@ function layThird(r, o, i, at) {
   else if (f === "bowl" || f === "volcano") layBowl(r, t, at, f, d);
   else if (f === "pipe") o.pipes.push(layPipe(r, tiles, i, out));
   else o.lay(f, t, at, cross, sp);
-  if (
-    (f === "sand" || f === "gate" || f === "belt") &&
-    r.chance(0.15 + 0.15 * d)
-  )
+  if ((f === "sand" || f === "gate") && r.chance(0.15 + 0.15 * d))
     pairUp(r, o, f, t, at);
 }
 
@@ -859,8 +860,8 @@ const family = (f) =>
     ? "lumps"
     : f;
 
-// A second thing on a flat tile: bumper posts clear of the sand, water
-// beyond a gate (moved back to make room), or posts beside a belt.
+// A second thing on a flat tile: bumper posts clear of the sand, or water
+// beyond a gate (moved back to make room).
 function pairUp(r, o, f, t, at) {
   if (f === "gate") {
     const g = o.gates[o.gates.length - 1];
@@ -876,16 +877,11 @@ function pairUp(r, o, f, t, at) {
   let spots = [];
   for (const a of [-1.15, 0, 1.15])
     for (const s of [-1.1, 0, 1.1]) spots.push([a, s]);
-  if (f === "sand") {
-    const sd = o.sands[o.sands.length - 1];
-    spots = spots.filter(([a, s]) => {
-      const [x, z] = at(a, s);
-      return Math.hypot(x - sd.x, z - sd.z) > SAND_R + 0.35;
-    });
-  } else {
-    const b = t.belt;
-    spots = spots.filter(([, s]) => s < b.c0 - 0.35 || s > b.c1 + 0.35);
-  }
+  const sd = o.sands[o.sands.length - 1];
+  spots = spots.filter(([a, s]) => {
+    const [x, z] = at(a, s);
+    return Math.hypot(x - sd.x, z - sd.z) > SAND_R + 0.35;
+  });
   if (!spots.length) return;
   const n = r.int(1, Math.min(2, spots.length));
   for (let k = 0; k < n; k++) {
@@ -908,16 +904,16 @@ function layCamber(r, t, d) {
 
 function layBelt(r, t, d) {
   t.feature = "belt";
-  const w = r.range(...BELT.width);
-  // Against one rail, in the middle, or against the other.
-  const where = r.int(0, 2);
-  const c0 = where === 0 ? -LANE_HALF : where === 1 ? -w / 2 : LANE_HALF - w;
+  const s = BELT.size * LANE_HALF;
   const on = r.chance(0.6);
+  // Across the lane (c) and along it (a), from the tile's middle.
   t.belt = {
     dir: on ? t.inDir : [-t.inDir[0], -t.inDir[1]],
-    c0,
-    c1: c0 + w,
-    speed: r.range(BELT.speed[0], BELT.speed[1] + 0.4 * d),
+    c0: -s,
+    c1: s,
+    a0: -s,
+    a1: s,
+    speed: r.range(BELT.speed[0], BELT.speed[1] + 0.5 * d),
   };
 }
 
@@ -1740,15 +1736,16 @@ function bowlAt(b, x, z) {
   return [h, g * dx, g * dz];
 }
 
-// The belt under (x, z), as the velocity it drags a ball toward, or null.
+// The belt under (x, z), or null.
 export function beltAt(hole, x, z) {
   const t = tileAt(hole, x, z);
   if (!t || !t.belt) return null;
   const b = t.belt,
     [dx, dz] = t.inDir;
-  const c = -(x - t.cx) * dz + (z - t.cz) * dx;
-  if (c < b.c0 || c > b.c1) return null;
-  return [b.dir[0] * b.speed, b.dir[1] * b.speed];
+  const c = -(x - t.cx) * dz + (z - t.cz) * dx,
+    a = (x - t.cx) * dx + (z - t.cz) * dz;
+  if (c < b.c0 || c > b.c1 || a < b.a0 || a > b.a1) return null;
+  return b;
 }
 
 // Rollers' height above the flat at (x, z), and its rise along the lane per

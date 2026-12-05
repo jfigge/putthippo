@@ -83,6 +83,7 @@ import {
   LIGHTHOUSE,
   BOWL,
   ERUPT,
+  BELT,
 } from "./course.js";
 
 // The ways a putt can end that cost a stroke and put the ball back where it
@@ -449,12 +450,25 @@ function move(putt) {
     putt.vx += sx * G * DT;
     putt.vz += sz * G * DT;
   }
-  // On a belt the felt itself is moving: its resistance acts on the ball's
-  // speed over the belt, so it drags the ball toward the belt's own speed.
-  const bv = beltAt(h, putt.x, putt.z);
-  if (bv) {
-    putt.vx -= bv[0];
-    putt.vz -= bv[1];
+  // A belt grips a ball that rolls onto it and carries it straight along,
+  // at the belt's speed plus the ball's own along it as it came on
+  // (course.js BELT), and out of its end; never slower than BELT.least,
+  // either way, so it can't hang on the belt. Only a putt that has met a
+  // belt carries the key, so others' JSON (and the lockstep's copies) are
+  // as they were.
+  const belt = beltAt(h, putt.x, putt.z);
+  if (belt && !putt.belt) {
+    const own = putt.vx * belt.dir[0] + putt.vz * belt.dir[1];
+    let on = belt.speed + own;
+    if (Math.abs(on) < BELT.least) on = BELT.least;
+    putt.belt = on;
+    putt.hits.push("belt");
+  } else if (!belt && putt.belt) putt.belt = 0;
+  if (belt) {
+    const tx = belt.dir[0] * putt.belt,
+      tz = belt.dir[1] * putt.belt;
+    putt.vx += (tx - putt.vx) * BELT.grip;
+    putt.vz += (tz - putt.vz) * BELT.grip;
   }
   let speed = Math.hypot(putt.vx, putt.vz);
   const wet = pool(h, putt.x, putt.z);
@@ -462,7 +476,7 @@ function move(putt) {
     ROLL *
     (inside(h.sands, putt.x, putt.z) ? SAND : 1) *
     (wet?.skim ? WATER_DRAG : 1);
-  if (speed > 0) {
+  if (speed > 0 && !belt) {
     const lose =
       ((lumpy ? roll * Math.min(1, speed / STOP) : roll) + DRAG * speed) * DT;
     const k2 = speed > lose ? (speed - lose) / speed : 0;
@@ -475,15 +489,6 @@ function move(putt) {
     putt.vz += sz * G * DT;
     speed = Math.hypot(putt.vx, putt.vz);
   }
-  if (bv) {
-    putt.vx += bv[0];
-    putt.vz += bv[1];
-    speed = Math.hypot(putt.vx, putt.vz);
-    if (!putt.belt) putt.hits.push("belt");
-  }
-  // Only a putt that has met a belt carries the key, so others' JSON (and
-  // the lockstep's copies) are as they were.
-  if (bv || putt.belt) putt.belt = !!bv;
 
   // The cup's lip draws a slow ball the last little way.
   const cdx = h.cup.x - putt.x,

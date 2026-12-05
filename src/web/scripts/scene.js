@@ -1577,30 +1577,33 @@ export function makeScene(renderer) {
     const b = t.belt;
     const g = laneFrame(t.cx, t.level * STEP_H, t.cz, t.inDir);
     const w = b.c1 - b.c0,
-      mid = (b.c0 + b.c1) / 2;
+      len = b.a1 - b.a0,
+      mid = (b.c0 + b.c1) / 2,
+      at = (b.a0 + b.a1) / 2;
     const tex = beltTex.clone();
     tex.needsUpdate = true;
-    tex.repeat.set(TILE / 0.6, 1);
+    tex.repeat.set(len / 0.6, 1);
     const strip = new THREE.Mesh(
-      new THREE.PlaneGeometry(TILE, w),
+      new THREE.PlaneGeometry(len, w),
       new THREE.MeshLambertMaterial({ map: tex }),
     );
     strip.rotation.x = -Math.PI / 2;
     // Running back toward the tee, the chevrons point the other way.
     const on = b.dir[0] === t.inDir[0] && b.dir[1] === t.inDir[1];
     if (!on) strip.rotation.z = Math.PI;
-    strip.position.set(0, 0.012, mid);
+    strip.position.set(at, 0.012, mid);
     strip.receiveShadow = true;
     g.add(strip);
+    // A low steel frame along its sides, and a roller at either end.
     for (const c of [b.c0, b.c1])
-      g.add(box(TILE, 0.03, 0.05, mats.steel, 0, 0.015, c));
-    for (const a of [-TILE / 2 + 0.06, TILE / 2 - 0.06]) {
+      g.add(box(len, 0.03, 0.05, mats.steel, at, 0.015, c));
+    for (const a of [b.a0, b.a1]) {
       const roller = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.05, 0.05, w, 10),
+        new THREE.CylinderGeometry(0.04, 0.04, w, 10),
         mats.steel,
       );
       roller.rotation.x = Math.PI / 2;
-      roller.position.set(a, 0.02, mid);
+      roller.position.set(a, 0.015, mid);
       g.add(roller);
     }
     live.belts.push({ tex, speed: b.speed });
