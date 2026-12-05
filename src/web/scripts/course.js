@@ -82,7 +82,10 @@ const CANNONS = [
 // hash of the hole's seed and the count of hoists, so it looks random and
 // replays; what counts is the flag on the halyard as the ball goes in.
 // Ticks: up, down, and a pause at the foot while the flag is changed.
-export const FLAG = { up: 100, down: 100, low: 50 };
+// From the third generator it is changed about twice as often: each of
+// these is `quick` of what it was, and it flies for 120 to 200 ticks, not
+// 300 to 480 (a flag carries its own, so older ships keep theirs).
+export const FLAG = { up: 100, down: 100, low: 50, quick: 0.5 };
 
 // A windmill's sails: tapered, 0.36 wide at the hub end but 1.48 at the
 // tips, so the gaps between the four there are only 55% of the way round
@@ -162,9 +165,10 @@ export const BOWL = { r: [1.3, 1.7], depth: [0.22, 0.34], crater: 0.35 };
 // middle, which way a hash of the hole and the tick says (physics.js): far
 // enough to come down on the cone, never far enough to fly a rail.
 export const ERUPT = { wait: 120, rise: 5, throw: 1.2 };
-// A tunnel pipe: an open mouth against one rail, facing the tee, that takes
-// a ball under the lane and gives it back out of a pipe in the rail 2 to 4
-// tiles on: a short cut, if you hit the mouth square.
+// A tunnel pipe: an open mouth against one rail in the first half of the
+// hole, facing the tee, that takes a ball under the lane and gives it back
+// out of a pipe in the rail of its last tile but one: a short cut, if you
+// hit the mouth square.
 export const PIPE = { at: -0.6, half: 0.26, len: 1.1, h: 0.5 };
 // The roller coaster: a loop hole like the blimp's, but its station is in
 // the corner's outside rail, not straight ahead: the track runs out to the
@@ -838,7 +842,8 @@ function layThird(r, o, i, at) {
     ["belt", 0.06, sp && d >= 0.2 && prev.feature !== "structure"],
     ["bowl", 0.03, deep],
     ["volcano", 0.03, deep],
-    ["pipe", 0.04, out > 0],
+    // Few tiles qualify (outletFor): weighed up to be as common as before.
+    ["pipe", 0.15, out > 0],
   ];
   const f = pickW(
     r,
@@ -944,20 +949,20 @@ function layBowl(r, t, at, kind, d) {
 
 // Where a pipe from tile i comes out: the first straight, clear tile 2 to 4
 // on (not the cup's), or −1.
+// A pipe's mouth is in the first half of its hole and its outlet on the
+// last tile but one, so it is a long short cut, taken early or not at all.
 function outletFor(tiles, i, last) {
-  for (let j = i + 2; j <= Math.min(i + 4, last - 1); j++) {
-    const u = tiles[j];
-    if (
-      isStraight(u) &&
-      !u.feature &&
-      !u.ramp &&
-      !u.bridge &&
-      !u.landing &&
-      !tiles[j - 1].jump
-    )
-      return j;
-  }
-  return -1;
+  const j = last - 1;
+  if (2 * i >= tiles.length || j < i + 2) return -1;
+  const u = tiles[j];
+  return isStraight(u) &&
+    !u.feature &&
+    !u.ramp &&
+    !u.bridge &&
+    !u.landing &&
+    !tiles[j - 1].jump
+    ? j
+    : -1;
 }
 
 // A pipe on tile i to tile j. Its mouth (x, z) faces the tee against one
@@ -997,7 +1002,7 @@ function layPipe(r, tiles, i, j) {
       dx,
       dz,
       side: oside,
-      ticks: 40 + 25 * (j - i),
+      ticks: 40 + 15 * (j - i),
     },
   };
 }
@@ -1330,7 +1335,17 @@ function makeStructure(r, tiles, i, gen = 1, memo) {
   if (kind === "ship") {
     t.plank = { ...PLANK, dir, end: STRUCT_FRONT, c: 0, half: DOOR_W / 2 };
     const exit = { kind: "cannons", cannons: CANNONS, ticks: r.int(70, 110) };
-    if (gen >= 2) exit.flag = { fly: r.int(300, 480), phase: r.int(0, 9999) };
+    if (gen >= 3) {
+      const q = FLAG.quick;
+      exit.flag = {
+        fly: r.int(120, 200),
+        phase: r.int(0, 9999),
+        up: FLAG.up * q,
+        down: FLAG.down * q,
+        low: FLAG.low * q,
+      };
+    } else if (gen >= 2)
+      exit.flag = { fly: r.int(300, 480), phase: r.int(0, 9999) };
     return {
       kind,
       tile: i,
@@ -1962,14 +1977,17 @@ export function sailDown(bl, k, dt) {
 // A pirate ship's flag at tick k: whether it's the black one (onwards) or
 // the red (back at you), and how far up the mast it is, 0…1.
 export function flagAt(f, seed, k) {
-  const P = FLAG.up + f.fly + FLAG.down + FLAG.low;
+  const up = f.up ?? FLAG.up,
+    down = f.down ?? FLAG.down,
+    low = f.low ?? FLAG.low;
+  const P = up + f.fly + down + low;
   const t = k + f.phase;
   const n = Math.floor(t / P);
   let p = t - n * P;
   let h = 0;
-  if (p < FLAG.up) h = p / FLAG.up;
-  else if ((p -= FLAG.up) < f.fly) h = 1;
-  else if ((p -= f.fly) < FLAG.down) h = 1 - p / FLAG.down;
+  if (p < up) h = p / up;
+  else if ((p -= up) < f.fly) h = 1;
+  else if ((p -= f.fly) < down) h = 1 - p / down;
   return { jolly: mix(seed ^ 0x5eaf1a6, n) % 5 < 3, h };
 }
 

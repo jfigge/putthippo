@@ -13,11 +13,11 @@ generator changes what a code lays out, so run it again after one:
 
 | Code | First hole has |
 | --- | --- |
-| `75A6FC4E` | Bumpers, Sliding gate, Sand, Water, Ramp up, Mogul field, Barn (three doors), A door that sends you back (pipe), Cambered tile, Bowl |
-| `DD1D70C8` | Spinner, Ramp down, Bridge, Windmill, Volcano, Tunnel pipe |
-| `673AD53B` | Jump over a chasm, Rollers, House |
-| `4F36D194` | Lighthouse |
-| `4E36D001` | Pirate ship (with its flag) |
+| `0EB499EB` | Bumpers, Sliding gate, Sand, Water, Ramp up, Ramp down, Bridge, Mogul field, House, A door that sends you back (pipe), Bowl |
+| `E042C02B` | Spinner, Jump over a chasm, Windmill, Cambered tile, Volcano |
+| `CD6A4EE4` | Rollers, Lighthouse, Tunnel pipe |
+| `5A4C09E5` | Pirate ship (with its flag) |
+| `E953A6C7` | Barn (three doors) |
 
 ## One code for each obstacle
 
@@ -27,9 +27,9 @@ Each with as little else on the hole as could be found.
 | --- | --- | --- |
 | Bumpers | `C35B9D44` | 1 |
 | Spinner | `B6060BF1` | 1 |
-| Sliding gate | `BF81CCCA` | 1 |
-| Sand | `DBCF2DF6` | 1 |
-| Water | `0A14A4E9` | 1 |
+| Sliding gate | `6E384EB5` | 1 |
+| Sand | `B53DBF98` | 1 |
+| Water | `C0FE8AA5` | 1 |
 | Ramp up | `0CD4C46F` | 1 |
 | Ramp down | `B79FF41C` | 1 |
 | Bridge | `B5F93FFE` | 1 |
@@ -43,9 +43,9 @@ Each with as little else on the hole as could be found.
 | Pirate ship (with its flag) | `A3D91978` | 1 |
 | Lighthouse | `EF3D9C1F` | 1 |
 | Blimp | `4B36CB48` | 3 |
-| Cambered tile | `843837EC` | 1 |
+| Cambered tile | `A024B86D` | 1 |
 | Conveyor belt | `5036D327` | 3 |
-| Bowl | `FCB37D75` | 1 |
+| Bowl | `843837EC` | 1 |
 | Volcano | `A3DF79AA` | 1 |
 | Tunnel pipe | `F6885ECA` | 1 |
 | Roller coaster | `4736C4FC` | 3 |

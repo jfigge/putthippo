@@ -543,6 +543,29 @@ test("a ship's flag goes up and down, and is black about three times in five", (
   assert.equal(flagAt(f, h.seed, 2 * P - f.phase - 1).h, 0, "at the foot");
 });
 
+test("the third generator's ship changes its flag about twice as often", () => {
+  const period = (gen) => {
+    let sum = 0,
+      n = 0;
+    for (let day = 7; day <= 80; day++)
+      for (const h of makeRound(daySeed(day), 9, 0, gen))
+        for (const st of h.structures) {
+          const f = st.doors[0]?.exit.flag;
+          if (!f) continue;
+          sum +=
+            (f.up ?? FLAG.up) +
+            f.fly +
+            (f.down ?? FLAG.down) +
+            (f.low ?? FLAG.low);
+          n++;
+        }
+    return sum / n;
+  };
+  const p2 = period(2),
+    p3 = period(3);
+  assert.ok(p3 < p2 / 2 && p3 > p2 / 3, `${p3} against ${p2}`);
+});
+
 test("spinners: the second generator's are 60% to the whole of the first's", () => {
   const halves = [];
   for (let day = 1; day <= 40; day++) {
@@ -671,8 +694,8 @@ test("course #7 is the third generator's course #7", () => {
     PINNED_WEEK1,
   );
 });
-const PINNED_DAY7 = 3746638918;
-const PINNED_WEEK1 = 598561939;
+const PINNED_DAY7 = 399670853;
+const PINNED_WEEK1 = 3106250327;
 
 test("a third-generator hole is the same alone as in its round", () => {
   const same = (a, b) => JSON.stringify(a, drop) === JSON.stringify(b, drop);
@@ -835,7 +858,9 @@ test("a tunnel pipe comes out 2–4 tiles on, onto a clear tile", () => {
       for (const p of h.pipes) {
         pipes++;
         const j = p.exit.tileOut;
-        assert.ok(j - p.tile >= 2 && j - p.tile <= 4 && j < h.tiles.length - 1);
+        // In the first half; out on the last tile but one.
+        assert.ok(2 * p.tile < h.tiles.length, `pipe on ${p.tile}`);
+        assert.equal(j, h.tiles.length - 2);
         assert.equal(h.tiles[j].feature, "outlet");
         assert.equal(tileAt(h, p.exit.x, p.exit.z), h.tiles[j]);
         assert.equal(tileAt(h, p.x, p.z), h.tiles[p.tile]);
