@@ -32,7 +32,8 @@
 // is where they are (lockstep.js).
 
 // 3: the second generator (course.js GEN), whose balls fly and skim.
-export const PROTO = 3;
+// 4: the third, with belts, pipes and the roller coaster.
+export const PROTO = 4;
 
 export function joinRoom({
   url,

@@ -51,8 +51,10 @@ import {
   PLANK,
   LIGHTHOUSE,
   blimpAt,
+  trackAt,
   flagAt,
   lampAngle,
+  BOWL,
 } from "./course.js";
 import { mulberry32 } from "./rng.js";
 
@@ -97,6 +99,9 @@ export function makeScene(renderer) {
   const pondTex = waterTex.clone();
   pondTex.needsUpdate = true;
   pondTex.repeat.set(5, 3);
+  // A belt's rubber, chevrons pointing the way it runs; each belt its own
+  // copy, to slide at its own speed (animate).
+  const beltTex = painted(beltPaint);
 
   const mats = {
     felt: new THREE.MeshLambertMaterial({ color: COLORS.felt }),
@@ -255,6 +260,15 @@ export function makeScene(renderer) {
       flatShading: true,
     }),
     hippoDark: new THREE.MeshLambertMaterial({ color: 0x5d5d82 }),
+    // The third generator's: a bowl's white lip, a volcano's crater rock,
+    // the coaster's red rails and its ravine.
+    lipLine: new THREE.MeshLambertMaterial({ color: 0xf4f1e6 }),
+    crater: new THREE.MeshLambertMaterial({
+      color: 0x6a3a26,
+      emissive: 0x3a1206,
+    }),
+    track: new THREE.MeshLambertMaterial({ color: 0xd8342c }),
+    ravine: new THREE.MeshLambertMaterial({ color: 0x4a3c30 }),
   };
 
   let group = null;
@@ -267,6 +281,7 @@ export function makeScene(renderer) {
     flags: [],
     lamps: [],
     pin: [],
+    belts: [],
   };
   let blockers = []; // what may fade when it is in the way (occlude)
   let lows = []; // and what may only down the sights: rails, bumpers, gates
@@ -287,6 +302,7 @@ export function makeScene(renderer) {
       flags: [],
       lamps: [],
       pin: [],
+      belts: [],
     };
     blockers = [];
     lows = [];
@@ -300,7 +316,20 @@ export function makeScene(renderer) {
             : tileMesh(hole, t, i),
       ),
     );
-    if (hole.blimp) blimpParts(hole, hole.blimp);
+    if (hole.blimp)
+      (hole.blimp.kind === "coaster" ? coasterParts : blimpParts)(
+        hole,
+        hole.blimp,
+      );
+    hole.tiles.forEach((t) => {
+      if (t.belt) group.add(beltMesh(t));
+      if (t.bowl) group.add(bowlMarks(t));
+    });
+    for (const p of hole.pipes || []) {
+      const m = culvert(hole, p);
+      group.add(m, pipeMesh(hole, p.exit));
+      lows.push(m);
+    }
     for (const st of hole.structures || []) {
       const sm = structureMesh(hole, st);
       group.add(sm);
@@ -443,7 +472,7 @@ export function makeScene(renderer) {
   // moguls. Alternate tiles take the darker felt, so the lane reads as
   // squares.
   function tileMesh(hole, t, i) {
-    const n = t.moguls ? 96 : t.rollers ? 56 : 1;
+    const n = t.moguls ? 96 : t.bowl ? 64 : t.rollers ? 56 : t.camber ? 24 : 1;
     const g = new THREE.BoxGeometry(TILE, 1, TILE, n, 1, n);
     const pos = g.attributes.position;
     for (let v = 0; v < pos.count; v++) {
@@ -1295,7 +1324,10 @@ export function makeScene(renderer) {
   // The ramp up to the rail, the dock beyond it, a pond under the route,
   // and the blimp itself (animated by the timetable). The ledge needs no
   // drawing: the next tile is simply a level lower.
-  function blimpParts(hole, b) {
+  // The ramp up to the blimp's dock or the coaster's station, the pier
+  // beyond the rail, and the barrier across its mouth (up while the blimp or
+  // the car is away).
+  function rampParts(hole, b) {
     const t = hole.tiles[b.tile];
     const y0 = t.level * STEP_H;
     const g = laneFrame(t.cx, y0, t.cz, b.dir);
@@ -1345,6 +1377,11 @@ export function makeScene(renderer) {
     );
     g.add(bar);
     group.add(g);
+    return bar;
+  }
+
+  function blimpParts(hole, b) {
+    const bar = rampParts(hole, b);
 
     // A pond under the route, the hazard the blimp flies you over.
     const mx = (b.from.x + b.drop.x) / 2,
@@ -1398,6 +1435,194 @@ export function makeScene(renderer) {
     group.userData.extra = bl;
     blockers.push(bl);
     live.blimp = { b, mesh: bl, bar };
+  }
+
+  // The roller coaster: its station (rampParts), a ravine under the way
+  // across, the track on posts, and the car, placed by the timetable.
+  function coasterParts(hole, b) {
+    const bar = rampParts(hole, b);
+    const mx = (b.from.x + b.drop.x) / 2,
+      mz = (b.from.z + b.drop.z) / 2;
+    const len = Math.hypot(b.drop.x - b.from.x, b.drop.z - b.from.z);
+    const rg = new THREE.Group();
+    rg.position.set(mx, BASE_Y + 0.02, mz);
+    rg.rotation.y = -Math.atan2(b.drop.z - b.from.z, b.drop.x - b.from.x);
+    for (const [sx, sz, mat, y] of [
+      [len / 2 + 1.4, 2.2, mats.ravine, 0],
+      [len / 2 + 0.6, 1.2, mats.deep, 0.01],
+    ]) {
+      const m = new THREE.Mesh(new THREE.CircleGeometry(1, 40), mat);
+      m.rotation.x = -Math.PI / 2;
+      m.scale.set(sx, sz, 1);
+      m.position.y = y;
+      m.receiveShadow = true;
+      rg.add(m);
+    }
+    group.add(rg);
+
+    // Two rails either side of the track's line, ties across, and a post
+    // down to the grass every few ties.
+    const N = 48,
+      pts = [];
+    for (let k = 0; k <= N; k++) pts.push(trackAt(b, k / N));
+    const side = (k) => {
+      const a = pts[Math.max(0, k - 1)],
+        c = pts[Math.min(N, k + 1)];
+      const l = Math.hypot(c.x - a.x, c.z - a.z) || 1;
+      return [-(c.z - a.z) / l, (c.x - a.x) / l];
+    };
+    for (const s of [-0.22, 0.22]) {
+      const curve = new THREE.CatmullRomCurve3(
+        pts.map((p, k) => {
+          const [nx, nz] = side(k);
+          return new THREE.Vector3(p.x + nx * s, p.y, p.z + nz * s);
+        }),
+      );
+      const rail = new THREE.Mesh(
+        new THREE.TubeGeometry(curve, N * 2, 0.035, 6),
+        mats.track,
+      );
+      rail.castShadow = true;
+      group.add(rail);
+    }
+    pts.forEach((p, k) => {
+      const [nx, nz] = side(k);
+      const tie = box(0.06, 0.04, 0.56, mats.hullDark, p.x, p.y - 0.04, p.z);
+      tie.rotation.y = -Math.atan2(nz, nx) + Math.PI / 2;
+      group.add(tie);
+      if (k % 4 === 2) {
+        const post = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.05, 0.07, p.y - BASE_Y, 6),
+          mats.steel,
+        );
+        post.position.set(p.x, (p.y + BASE_Y) / 2 - 0.05, p.z);
+        post.castShadow = true;
+        group.add(post);
+      }
+    });
+
+    // The car: modelled along +z, so lookAt turns it down the track.
+    const car = new THREE.Group();
+    car.add(box(0.62, 0.26, 0.95, mats.track, 0, 0.13, 0));
+    car.add(box(0.64, 0.04, 0.97, mats.trim, 0, 0.27, 0));
+    car.add(box(0.56, 0.36, 0.08, mats.hullDark, 0, 0.34, -0.36));
+    for (const x of [-0.26, 0.26])
+      for (const z of [-0.32, 0.32]) {
+        const wheel = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.07, 0.07, 0.05, 10),
+          mats.iron,
+        );
+        wheel.rotation.z = Math.PI / 2;
+        wheel.position.set(x, 0.0, z);
+        car.add(wheel);
+      }
+    scene.add(car);
+    group.userData.extra = car;
+    blockers.push(car);
+    live.blimp = { b, mesh: car, bar, coaster: true };
+  }
+
+  // A belt: dark rubber in a steel frame, a roller at each end, and
+  // chevrons that slide the way it runs (animate).
+  function beltMesh(t) {
+    const b = t.belt;
+    const g = laneFrame(t.cx, t.level * STEP_H, t.cz, t.inDir);
+    const w = b.c1 - b.c0,
+      mid = (b.c0 + b.c1) / 2;
+    const tex = beltTex.clone();
+    tex.needsUpdate = true;
+    tex.repeat.set(TILE / 0.6, 1);
+    const strip = new THREE.Mesh(
+      new THREE.PlaneGeometry(TILE, w),
+      new THREE.MeshLambertMaterial({ map: tex }),
+    );
+    strip.rotation.x = -Math.PI / 2;
+    // Running back toward the tee, the chevrons point the other way.
+    const on = b.dir[0] === t.inDir[0] && b.dir[1] === t.inDir[1];
+    if (!on) strip.rotation.z = Math.PI;
+    strip.position.set(0, 0.012, mid);
+    strip.receiveShadow = true;
+    g.add(strip);
+    for (const c of [b.c0, b.c1])
+      g.add(box(TILE, 0.03, 0.05, mats.steel, 0, 0.015, c));
+    for (const a of [-TILE / 2 + 0.06, TILE / 2 - 0.06]) {
+      const roller = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.05, 0.05, w, 10),
+        mats.steel,
+      );
+      roller.rotation.x = Math.PI / 2;
+      roller.position.set(a, 0.02, mid);
+      g.add(roller);
+    }
+    live.belts.push({ tex, speed: b.speed });
+    return g;
+  }
+
+  // A bowl's white lip where it meets the felt, so it reads from afar; a
+  // volcano's crater, rock-dark and warm.
+  function bowlMarks(t) {
+    const b = t.bowl;
+    const g = new THREE.Group();
+    const lip = new THREE.Mesh(
+      new THREE.RingGeometry(b.r - 0.05, b.r, 48),
+      mats.lipLine,
+    );
+    lip.rotation.x = -Math.PI / 2;
+    lip.position.set(b.x, t.level * STEP_H + 0.006, b.z);
+    lip.receiveShadow = true;
+    g.add(lip);
+    if (b.kind === "volcano") {
+      const rc = b.r * BOWL.crater;
+      const geo = new THREE.CircleGeometry(rc * 1.02, 32);
+      const pos = geo.attributes.position;
+      // Laid on the crater's own felt, a hair above it.
+      for (let v = 0; v < pos.count; v++)
+        pos.setZ(
+          v,
+          feltOf(t, b.x + pos.getX(v), b.z - pos.getY(v)) -
+            t.level * STEP_H +
+            0.008,
+        );
+      geo.computeVertexNormals();
+      const crater = new THREE.Mesh(geo, mats.crater);
+      crater.rotation.x = -Math.PI / 2;
+      crater.position.set(b.x, t.level * STEP_H, b.z);
+      g.add(crater);
+    }
+    return g;
+  }
+
+  // A tunnel pipe's culvert: a green pipe lying on the felt against the
+  // rail, its open mouth to the tee, dark inside, capped at the far end.
+  function culvert(hole, p) {
+    const t = hole.tiles[p.tile];
+    const g = new THREE.Group();
+    g.position.set(p.x, t.level * STEP_H + p.half, p.z);
+    g.rotation.y = -Math.atan2(p.dir[1], p.dir[0]);
+    const tube = new THREE.Mesh(
+      new THREE.CylinderGeometry(p.half, p.half, p.len, 18, 1, true),
+      mats.pipe,
+    );
+    tube.material.side = THREE.DoubleSide;
+    tube.rotation.z = Math.PI / 2;
+    tube.position.x = p.len / 2;
+    tube.castShadow = true;
+    const rim = new THREE.Mesh(
+      new THREE.TorusGeometry(p.half, 0.03, 6, 18),
+      mats.pipe,
+    );
+    rim.rotation.y = Math.PI / 2;
+    const dark = new THREE.Mesh(
+      new THREE.CircleGeometry(p.half - 0.01, 18),
+      mats.door,
+    );
+    dark.rotation.y = -Math.PI / 2;
+    dark.position.x = 0.12;
+    const cap = new THREE.Mesh(new THREE.CircleGeometry(p.half, 18), mats.pipe);
+    cap.rotation.y = Math.PI / 2;
+    cap.position.x = p.len;
+    g.add(tube, rim, dark, cap);
+    return g;
   }
 
   // A drain pipe in a rail, where a back-you-go door comes out.
@@ -1801,12 +2026,23 @@ export function makeScene(renderer) {
       mesh.position.z = g.z + g.axis[1] * off;
     }
     if (live.blimp) {
-      const { b, mesh, bar } = live.blimp;
+      const { b, mesh, bar, coaster } = live.blimp;
       const at = blimpAt(b, k);
-      // The gondola's floor at the timetable's height; a gentle bob.
-      mesh.position.set(at.x, at.y - 0.02 + Math.sin(t * 1.3) * 0.03, at.z);
+      if (coaster) {
+        // On the rails, nose down the track (back the way, coming home).
+        mesh.position.set(at.x, at.y, at.z);
+        const ahead = at.leg === "back" ? -0.02 : 0.02;
+        const q = trackAt(b, Math.min(1, Math.max(0, at.f + ahead)));
+        if (Math.hypot(q.x - at.x, q.z - at.z) > 1e-6)
+          mesh.lookAt(q.x, q.y, q.z);
+      } else
+        // The gondola's floor at the timetable's height; a gentle bob.
+        mesh.position.set(at.x, at.y - 0.02 + Math.sin(t * 1.3) * 0.03, at.z);
       bar.visible = at.leg !== "dock";
     }
+    // Belts slide with the hole's clock, as fast as they carry the ball.
+    for (const { tex, speed } of live.belts)
+      tex.offset.x = -((speed * k * DT) / 0.6) % 1;
     for (const { st, hub } of live.sails)
       hub.rotation.x = sailAngle(st.blades, k, DT);
     for (const fl of live.flags) {
@@ -1988,6 +2224,22 @@ function sandPaint(g, r) {
     for (const ox of [0, -256])
       for (const oy of [0, -256]) g.fillRect(x + ox, y + oy, s, s);
   }
+}
+
+// A belt: dark rubber, ribbed, with a yellow chevron pointing along +x.
+function beltPaint(g) {
+  g.fillStyle = "#2b2d31";
+  g.fillRect(0, 0, 256, 256);
+  g.fillStyle = "rgba(255,255,255,0.05)";
+  for (let y = 0; y < 256; y += 16) g.fillRect(0, y, 256, 6);
+  g.strokeStyle = "#f2c12e";
+  g.lineWidth = 34;
+  g.lineJoin = "miter";
+  g.beginPath();
+  g.moveTo(70, 20);
+  g.lineTo(170, 128);
+  g.lineTo(70, 236);
+  g.stroke();
 }
 
 // Water: deep and shallow blues, and bright ripple lines across it.

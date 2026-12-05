@@ -34,6 +34,7 @@
 
 import { serverUrl } from "./net/config.js";
 import { isRude } from "./rude.js";
+import { weekGen } from "./daily.js";
 
 const KEY = "putthippo";
 
@@ -143,6 +144,7 @@ export function recordWeekly(store, week, round) {
 export function saveTour(store, week, results, cur = null) {
   store.s.tour = {
     week,
+    gen: weekGen(week),
     holes: results.map(({ par, strokes, shots }) => ({ par, strokes, shots })),
   };
   if (cur) store.s.tour.cur = cur;
@@ -150,11 +152,18 @@ export function saveTour(store, week, results, cur = null) {
 }
 
 // This week's unfinished tour ({holes, cur}), or null. A tour from an
-// earlier week is thrown away: a new week is a new course.
+// earlier week is thrown away: a new week is a new course. So is one laid
+// out by another generator (week #1's, begun before the third took it
+// over): its holes are not this week's any more. (Saved before tours kept
+// their generator, it was the first's.)
 export function tourProgress(store, week) {
   const t = store.s.tour;
   if (!t) return null;
-  if (t.week !== week || !Array.isArray(t.holes)) {
+  if (
+    t.week !== week ||
+    (t.gen ?? 1) !== weekGen(week) ||
+    !Array.isArray(t.holes)
+  ) {
     clearTour(store);
     return null;
   }

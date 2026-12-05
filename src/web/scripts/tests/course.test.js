@@ -30,12 +30,15 @@ import {
   offBridge,
   makeHole,
   makeRound,
+  courseHole,
   holeSeed,
   tileAt,
   heightAt,
   slopeAt,
   LANE_HALF,
   SAILS,
+  beltAt,
+  trackAt,
 } from "../course.js";
 import {
   daySeed,
@@ -44,9 +47,10 @@ import {
   dayFromQuery,
   dayGen,
   weekGen,
-  weekDays,
   GEN2_DAY,
   GEN2_WEEK,
+  GEN3_DAY,
+  GEN3_WEEK,
 } from "../daily.js";
 import { hash, mulberry32 } from "../rng.js";
 import { TILE, BALL_R, STEP_H } from "../constants.js";
@@ -99,10 +103,11 @@ test("rng: integer arithmetic, so every engine agrees", () => {
 });
 
 test("every hole is a lane: tee in the first tile, cup in the last, rails closed", () => {
-  for (const gen of [1, 2])
+  for (const gen of [1, 2, 3])
     for (let day = 1; day <= 40; day++)
       for (const h of makeRound(daySeed(day), 9, 0, gen)) {
-        assert.ok(h.tiles.length >= 7 && h.tiles.length <= 13, "length");
+        const [lo, hi] = gen >= 3 ? [9, 15] : [7, 13];
+        assert.ok(h.tiles.length >= lo && h.tiles.length <= hi, "length");
         assert.equal(tileAt(h, h.tee.x, h.tee.z), h.tiles[0]);
         assert.equal(tileAt(h, h.cup.x, h.cup.z), h.tiles.at(-1));
         assert.ok(h.par >= 2 && h.par <= 5);
@@ -121,9 +126,12 @@ test("every hole is a lane: tee in the first tile, cup in the last, rails closed
         const open = (h.tiles.length - 1) * 2;
         const bridges = h.tiles.filter((t) => t.bridge).length;
         const jumps = h.tiles.filter((t) => t.jump).length;
+        // A camber's side rails are in three pieces each, following its tilt.
+        const cambers = h.tiles.filter((t) => t.camber).length;
         const rails = h.walls.filter(
-          (w) => !w.deck && !w.part && !w.mouth,
+          (w) => !w.deck && !w.part && !w.mouth && !w.bank,
         ).length;
+        assert.equal(h.walls.filter((w) => w.bank).length, cambers * 6);
         const mouth = h.walls.filter((w) => w.mouth).length;
         assert.equal(
           mouth,
@@ -136,7 +144,8 @@ test("every hole is a lane: tee in the first tile, cup in the last, rails closed
             open -
             bridges * 2 -
             (h.blimp ? 1 : 0) +
-            jumps * 2,
+            jumps * 2 -
+            cambers * 2,
         );
         assert.equal(h.walls.filter((w) => w.edge).length, jumps * 4);
         assert.equal(h.walls.filter((w) => w.part).length, bridges * 4);
@@ -151,8 +160,8 @@ test("every hole is a lane: tee in the first tile, cup in the last, rails closed
           const t = tileAt(h, o.x, o.z);
           assert.ok(t, "on the lane");
           assert.ok(
-            !t.ramp && !t.bridge && !t.jump,
-            "never on a ramp, a bridge or a jump",
+            !t.ramp && !t.bridge && !t.jump && !t.camber && !t.bowl,
+            "never on a ramp, a bridge, a jump, a camber or a bowl",
           );
           assert.ok(
             Math.abs(o.x - t.cx) <= LANE_HALF &&
@@ -387,20 +396,23 @@ test("the weekly tour is harder: longer holes, more in the way", () => {
 
 test("a day keeps the generator it was first laid out by", () => {
   const same = (a, b) => JSON.stringify(a, drop) === JSON.stringify(b, drop);
-  for (let day = 1; day < GEN2_DAY; day++) {
+  for (let day = 1; day < GEN3_DAY; day++) {
     assert.equal(dayGen(day), 1, `day ${day}`);
     assert.ok(
       same(makeRound(daySeed(day), 9), makeRound(daySeed(day), 9, 0, 1)),
     );
   }
-  assert.equal(dayGen(GEN2_DAY), 2);
-  assert.equal(weekGen(GEN2_WEEK - 1), 1);
-  assert.equal(weekGen(GEN2_WEEK), 2);
-  // Both start on the same Monday.
-  assert.equal(weekDays(GEN2_WEEK)[0], GEN2_DAY);
-  // The new generator moves days already played, which is why it waits.
+  // The third overtook the second before it reached a day or a week.
+  assert.ok(GEN3_DAY < GEN2_DAY && GEN3_WEEK < GEN2_WEEK);
+  for (const day of [GEN3_DAY, GEN2_DAY, 400]) assert.equal(dayGen(day), 3);
+  assert.equal(weekGen(GEN3_WEEK - 1), 1);
+  for (const w of [GEN3_WEEK, GEN2_WEEK, 60]) assert.equal(weekGen(w), 3);
+  // A new generator moves days already laid out, which is why it waits.
   assert.ok(
     !same(makeRound(daySeed(1), 9, 0, 1), makeRound(daySeed(1), 9, 0, 2)),
+  );
+  assert.ok(
+    !same(makeRound(daySeed(7), 9, 0, 2), makeRound(daySeed(7), 9, 0, 3)),
   );
 });
 
@@ -637,4 +649,206 @@ test("gates: the second generator's are 70% to the whole of the first's", () => 
   }
   assert.ok(halves.every((v) => v >= 0.9 * 0.7 && v <= 0.9));
   assert.ok(Math.min(...halves) < 0.7 && Math.max(...halves) > 0.85);
+});
+
+// ── The third generator ──────────────────────────────────────────────────────
+
+const third = (from = 7, to = 60) => {
+  const out = [];
+  for (let day = from; day <= to; day++)
+    out.push(makeRound(daySeed(day), 9, 0, 3));
+  return out;
+};
+
+// Course #7 is the third generator's first: pinned as course #1 is.
+test("course #7 is the third generator's course #7", () => {
+  const r = makeRound(daySeed(7), 9, 0, dayGen(7));
+  assert.equal(hash(JSON.stringify(r, drop)), PINNED_DAY7);
+  assert.equal(
+    hash(JSON.stringify(makeRound(weekSeed(1), 18, 1, weekGen(1)), drop)),
+    PINNED_WEEK1,
+  );
+});
+const PINNED_DAY7 = 3427512656;
+const PINNED_WEEK1 = 1453877240;
+
+test("a third-generator hole is the same alone as in its round", () => {
+  const same = (a, b) => JSON.stringify(a, drop) === JSON.stringify(b, drop);
+  for (const [seed, n, tier] of [
+    [daySeed(9), 9, 0],
+    [weekSeed(2), 18, 1],
+  ]) {
+    const round = makeRound(seed, n, tier, 3);
+    for (const i of [0, 3, n - 1])
+      assert.ok(same(courseHole(seed, i, n, tier, 3), round[i]), `hole ${i}`);
+    assert.ok(same(makeHole(holeSeed(seed, 0), 0, n, tier, 3), round[0]));
+  }
+  // The first two generators' holes stand alone, as they always did.
+  const r2 = makeRound(daySeed(9), 9, 0, 2);
+  assert.ok(same(courseHole(daySeed(9), 5, 9, 0, 2), r2[5]));
+});
+
+test("third-generator holes are longer: 9–11 tiles first, 11–15 last", () => {
+  let all = 0,
+    n = 0;
+  for (const r of third()) {
+    assert.ok(r[0].tiles.length >= 9 && r[0].tiles.length <= 11);
+    assert.ok(r[8].tiles.length >= 11 && r[8].tiles.length <= 15);
+    for (const h of r) ((all += h.tiles.length), n++);
+  }
+  assert.ok(all / n > 11.5 && all / n < 12.5, `${all / n} tiles a hole`);
+});
+
+test("a round has at most one blimp and one roller coaster, and has both", () => {
+  let blimps = 0,
+    coasters = 0;
+  for (const r of third()) {
+    const kinds = r.filter((h) => h.blimp).map((h) => h.blimp.kind || "blimp");
+    assert.ok(kinds.filter((k) => k === "blimp").length <= 1);
+    assert.ok(kinds.filter((k) => k === "coaster").length <= 1);
+    blimps += kinds.includes("blimp");
+    coasters += kinds.includes("coaster");
+  }
+  assert.ok(blimps > 15 && coasters > 15, `${blimps} and ${coasters}`);
+});
+
+test("the third generator lays out more kinds of thing, more evenly", () => {
+  const tally = (gen) => {
+    let bare = 0,
+      mid = 0,
+      kinds = 0,
+      top = 0;
+    for (let day = 7; day <= 46; day++) {
+      const count = {};
+      for (const h of makeRound(daySeed(day), 9, 0, gen))
+        for (const t of h.tiles.slice(1, -1)) {
+          mid++;
+          if (!t.feature) bare += !t.ramp;
+          else count[t.feature] = (count[t.feature] || 0) + 1;
+        }
+      const v = Object.values(count);
+      kinds += v.length;
+      top += Math.max(...v) / v.reduce((a, b) => a + b, 0);
+    }
+    return { bare: bare / mid, kinds, top };
+  };
+  const g2 = tally(2),
+    g3 = tally(3);
+  assert.ok(g3.bare < g2.bare, "fewer bare tiles");
+  assert.ok(g3.kinds > g2.kinds * 1.3, "more kinds a round");
+  assert.ok(g3.top < g2.top, "the commonest is less common");
+});
+
+test("lanes come in shapes: long straights, U-turns and jogs", () => {
+  let straight5 = 0,
+    uturns = 0,
+    jogs = 0;
+  for (const r of third())
+    for (const h of r) {
+      if (h.blimp) continue;
+      const dirs = h.tiles.slice(1).map((t) => t.inDir.join());
+      let run = 1;
+      for (let i = 1; i < dirs.length; i++) {
+        run = dirs[i] === dirs[i - 1] ? run + 1 : 1;
+        if (run === 5) straight5++;
+        // A U-turn: back the way it came, one tile across.
+        const [a, b] = [h.tiles[i].inDir, h.tiles[i + 3]?.inDir];
+        if (b && a[0] === -b[0] && a[1] === -b[1]) uturns++;
+        if (i >= 2 && dirs[i] !== dirs[i - 1] && dirs[i - 1] === dirs[i + 1])
+          jogs++;
+      }
+    }
+  assert.ok(
+    straight5 > 20 && uturns > 20 && jogs > 20,
+    `${[straight5, uturns, jogs]}`,
+  );
+});
+
+// The felt's slope is its height's gradient, on the third generator's
+// cambers, bowls and volcanoes as on everything else: the ball rolls on
+// one and is drawn on the other.
+test("cambers, bowls and volcanoes: slope agrees with height, and meet the felt level", () => {
+  const seen = { camber: 0, bowl: 0, volcano: 0 };
+  for (const r of third(7, 30))
+    for (const h of r)
+      for (const t of h.tiles) {
+        if (!t.camber && !t.bowl) continue;
+        seen[t.camber ? "camber" : t.bowl.kind]++;
+        const y0 = t.level * STEP_H;
+        const e = 1e-4;
+        for (let k = 0; k < 60; k++) {
+          const x = t.cx + ((k % 8) / 7 - 0.5) * 3.6,
+            z = t.cz + (Math.floor(k / 8) / 7 - 0.5) * 3.6;
+          const [sx, sz] = slopeAt(h, x, z);
+          const gx = (heightAt(h, x + e, z) - heightAt(h, x - e, z)) / (2 * e),
+            gz = (heightAt(h, x, z + e) - heightAt(h, x, z - e)) / (2 * e);
+          assert.ok(Math.abs(sx + gx) < 1e-3 && Math.abs(sz + gz) < 1e-3);
+        }
+        // Level with the tiles either side, all along the edges they share.
+        for (const d of [t.inDir, t.outDir])
+          for (const c of [-1.8, 0, 1.8]) {
+            const x = t.cx + d[0] * 1.999 - d[1] * c,
+              z = t.cz + d[1] * 1.999 + d[0] * c;
+            assert.ok(Math.abs(heightAt(h, x, z) - y0) < 1e-3);
+          }
+      }
+  assert.ok(seen.camber > 5 && seen.bowl > 5 && seen.volcano > 5);
+});
+
+test("belts run along the lane, inside its rails", () => {
+  let belts = 0;
+  for (const r of third(7, 30))
+    for (const h of r)
+      for (const t of h.tiles) {
+        if (!t.belt) continue;
+        belts++;
+        const b = t.belt;
+        assert.ok(b.c0 >= -LANE_HALF - 1e-9 && b.c1 <= LANE_HALF + 1e-9);
+        assert.ok(
+          Math.abs(b.dir[0] * t.inDir[0] + b.dir[1] * t.inDir[1]) === 1,
+        );
+        const mid = (b.c0 + b.c1) / 2;
+        const v = beltAt(h, t.cx - t.inDir[1] * mid, t.cz + t.inDir[0] * mid);
+        assert.ok(v && Math.abs(Math.hypot(...v) - b.speed) < 1e-9);
+      }
+  assert.ok(belts > 5);
+});
+
+test("a tunnel pipe comes out 2–4 tiles on, onto a clear tile", () => {
+  let pipes = 0;
+  for (const r of third())
+    for (const h of r)
+      for (const p of h.pipes) {
+        pipes++;
+        const j = p.exit.tileOut;
+        assert.ok(j - p.tile >= 2 && j - p.tile <= 4 && j < h.tiles.length - 1);
+        assert.equal(h.tiles[j].feature, "outlet");
+        assert.equal(tileAt(h, p.exit.x, p.exit.z), h.tiles[j]);
+        assert.equal(tileAt(h, p.x, p.z), h.tiles[p.tile]);
+      }
+  assert.ok(pipes > 5);
+});
+
+test("a roller coaster runs its track from the station to the far side", () => {
+  let n = 0;
+  for (const r of third())
+    for (const h of r) {
+      const b = h.blimp;
+      if (b?.kind !== "coaster") continue;
+      n++;
+      assert.ok(b.tile < b.to && h.tiles[b.to].landing);
+      const s = trackAt(b, 0),
+        e = trackAt(b, 1);
+      assert.ok(Math.hypot(s.x - b.from.x, s.z - b.from.z) < 1e-9);
+      assert.ok(Math.hypot(e.x - b.drop.x, e.z - b.drop.z) < 1e-9);
+      for (let k = 0; k <= 20; k++) {
+        const p = trackAt(b, k / 20);
+        assert.ok([p.x, p.y, p.z].every(Number.isFinite) && p.y > 0);
+      }
+      // A full turn of its timetable, and it is where it was.
+      const a = blimpAt(b, 100),
+        c = blimpAt(b, 100 + b.period);
+      assert.deepEqual([a.x, a.y, a.z, a.leg], [c.x, c.y, c.z, c.leg]);
+    }
+  assert.ok(n > 15);
 });

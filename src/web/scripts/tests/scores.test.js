@@ -132,6 +132,9 @@ test("a tour left part way picks up that week, and a new week starts it again", 
   saveTour(store, 3, [{ par: 3, strokes: 3, shots: [] }]);
   store = makeStore(ls);
   assert.equal(tourProgress(store, 4), null, "Monday: last week's is dropped");
+  // One begun on a generator that has since been replaced is dropped too.
+  store.s.tour = { week: 1, holes: [{ par: 3, strokes: 3, shots: [] }] };
+  assert.equal(tourProgress(store, 1), null, "week #1's first-generator tour");
   assert.equal(makeStore(ls).s.tour, undefined);
 });
 

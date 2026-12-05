@@ -73,6 +73,7 @@ import {
   sailDown,
   offBridge,
   blimpAt,
+  beltAt,
   flagAt,
   lampAngle,
   DOOR_W,
@@ -446,6 +447,13 @@ function move(putt) {
     putt.vx += sx * G * DT;
     putt.vz += sz * G * DT;
   }
+  // On a belt the felt itself is moving: its resistance acts on the ball's
+  // speed over the belt, so it drags the ball toward the belt's own speed.
+  const bv = beltAt(h, putt.x, putt.z);
+  if (bv) {
+    putt.vx -= bv[0];
+    putt.vz -= bv[1];
+  }
   let speed = Math.hypot(putt.vx, putt.vz);
   const wet = pool(h, putt.x, putt.z);
   const roll =
@@ -465,6 +473,15 @@ function move(putt) {
     putt.vz += sz * G * DT;
     speed = Math.hypot(putt.vx, putt.vz);
   }
+  if (bv) {
+    putt.vx += bv[0];
+    putt.vz += bv[1];
+    speed = Math.hypot(putt.vx, putt.vz);
+    if (!putt.belt) putt.hits.push("belt");
+  }
+  // Only a putt that has met a belt carries the key, so others' JSON (and
+  // the lockstep's copies) are as they were.
+  if (bv || putt.belt) putt.belt = !!bv;
 
   // The cup's lip draws a slow ball the last little way.
   const cdx = h.cup.x - putt.x,
@@ -513,7 +530,7 @@ function move(putt) {
   }
 
   hitAll(putt, h, k);
-  if (enterDoor(putt) || board(putt, k)) {
+  if (enterDoor(putt) || enterPipe(putt) || board(putt, k)) {
     putt.ticks++;
     return false;
   }
@@ -660,7 +677,9 @@ function settle(putt) {
   // it) is at rest once the blade has gone half round, both ends past it.
   // Off the flat, it's at rest once it has stayed put for half a second:
   // held on a slope against a rail, or come to the bottom of a trough.
-  if (speed < STOP) {
+  // On a belt it is never at rest, however slow over the ground: the belt
+  // is about to carry it.
+  if (speed < STOP && !putt.belt) {
     const s = sweeper(h, putt.x, putt.z);
     if (!putt.held) [putt.hx, putt.hz] = [putt.x, putt.z];
     putt.held = (putt.held || 0) + 1;
@@ -736,6 +755,33 @@ function enterDoor(putt) {
   return false;
 }
 
+// Into a tunnel pipe's mouth (third generator): as through a door, the
+// ball crosses the mouth's line inside it, moving in, and is swallowed.
+function enterPipe(putt) {
+  for (const p of putt.hole.pipes || []) {
+    const rx = putt.x - p.x,
+      rz = putt.z - p.z;
+    const along = rx * p.dir[0] + rz * p.dir[1];
+    if (along < -BALL_R * 0.25 || along > 0.5) continue;
+    if (putt.vx * p.dir[0] + putt.vz * p.dir[1] <= 0) continue;
+    const c = rx * p.cross[0] + rz * p.cross[1];
+    if (Math.abs(c) > p.half - FACE_R) continue;
+    putt.tunnel = {
+      st: null,
+      exit: p.exit,
+      left: p.exit.ticks,
+      speed: Math.hypot(putt.vx, putt.vz),
+      k: putt.k + putt.ticks,
+    };
+    putt.x = p.x + p.dir[0] * 0.3 + p.cross[0] * c;
+    putt.z = p.z + p.dir[1] * 0.3 + p.cross[1] * c;
+    putt.vx = putt.vz = 0;
+    putt.hits.push("in");
+    return true;
+  }
+  return false;
+}
+
 // Out of the exit the door leads to: the back wall, onwards, or a pipe in
 // an earlier rail, backwards. It keeps most of its pace, and always enough
 // to clear the exit.
@@ -780,6 +826,15 @@ function emerge(putt) {
     putt.vz = st.dir[1] * gun.side * 8.5;
     putt.cannon = { st, gun };
     putt.hits.push("cannon");
+    return;
+  }
+  if (exit.kind === "under") {
+    // Out of a tunnel pipe's far end, in a rail further on.
+    putt.x = exit.x;
+    putt.z = exit.z;
+    putt.vx = exit.dx * v;
+    putt.vz = exit.dz * v;
+    putt.hits.push("spout");
     return;
   }
   if (exit.kind === "onward") {

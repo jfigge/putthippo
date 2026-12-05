@@ -44,12 +44,16 @@ function onScreen(h, ov, aspect) {
 }
 
 test("every tile of the longest holes is on screen, either way up", () => {
-  for (let day = 1; day <= 6; day++)
-    for (const h of makeRound(daySeed(day), 9))
-      for (const aspect of [16 / 9, 9 / 19.5]) {
-        const ov = overheadView(holeBox(h), 52, aspect, h.tee);
-        assert.ok(onScreen(h, ov, aspect), `day ${day} ${h.name} ${aspect}`);
-      }
+  for (const [gen, from, to] of [
+    [1, 1, 6],
+    [3, 7, 20],
+  ])
+    for (let day = from; day <= to; day++)
+      for (const h of makeRound(daySeed(day), 9, 0, gen))
+        for (const aspect of [16 / 9, 9 / 19.5]) {
+          const ov = overheadView(holeBox(h), 52, aspect, h.tee);
+          assert.ok(onScreen(h, ov, aspect), `day ${day} ${h.name} ${aspect}`);
+        }
 });
 
 test("a long hole on a portrait phone is seen end-on", () => {

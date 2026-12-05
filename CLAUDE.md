@@ -58,6 +58,15 @@ Rules that follow:
   (a pool's `skim`, a ship exit's `flag`, a tile's `jump`), so their putts
   roll as before too. The second generator brought the jump, the
   lighthouse, the ship's flag and skimmable water of varied size.
+- The third generator (`GEN3_DAY` 7, `GEN3_WEEK` 1, so the second never
+  reached a day or a tour) brought longer holes of several shapes
+  (`walk3`), loops of varied size (`ringLoop`), the camber, the belt, the
+  bowl and volcano, the tunnel pipe and the roller coaster (a `blimp` with
+  `kind: "coaster"`, on its own timetable). Its rounds remember what their
+  holes laid out (`makeRound` passes a memo), so a lone hole of a
+  third-generator round is `courseHole`, never `makeHole` past hole 0.
+  `tests/physics.test.js` pins how putts roll on the first two
+  generators' courses, and `course.test.js` their layouts.
 
 ## Layout and modules
 `src/web/scripts/`:

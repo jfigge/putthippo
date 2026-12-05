@@ -54,15 +54,23 @@ export const weekDays = (w) => [7 * w - 4, 7 * w + 2];
 export const weekSeed = (w) => hash(`putthippo-weekly-${w}`);
 
 // Which generator lays a course out (course.js GEN). A day's course never
-// changes, so the second generator — the jump, the lighthouse, the ship's
-// flag, water that varies and can be skimmed — lays out the days from
-// GEN2_DAY and the tours from GEN2_WEEK, and every earlier one keeps the
-// first. Monday 14 December 2026 is both: day #17, and week #3's first day.
-// Free play takes the newest (share.js carries a shared round's).
+// changes, so a new generator lays out only the days and weeks from its
+// own. The second — the jump, the lighthouse, the ship's flag, water that
+// varies and can be skimmed — was to start on Monday 14 December 2026 (day
+// #17, week #3), but the third overtook it before any player had: longer
+// holes of more shapes, a round that leans away from what it has used, and
+// cambers, belts, bowls, volcanoes, pipes and the roller coaster. It lays
+// out the days from GEN3_DAY and the tours from GEN3_WEEK (agreed with the
+// owner while no one was playing yet, so today's course and this week's
+// tour changed); days #1–#6 and week #0 keep the first. The second lays out
+// only Free play rounds shared before it (share.js, sF00DCAFEg2).
+// Free play takes the newest.
 export const GEN2_DAY = 17;
 export const GEN2_WEEK = 3;
-export const dayGen = (day) => (day >= GEN2_DAY ? 2 : 1);
-export const weekGen = (w) => (w >= GEN2_WEEK ? 2 : 1);
+export const GEN3_DAY = 7;
+export const GEN3_WEEK = 1;
+export const dayGen = (day) => (day >= GEN3_DAY ? 3 : day >= GEN2_DAY ? 2 : 1);
+export const weekGen = (w) => (w >= GEN3_WEEK ? 3 : w >= GEN2_WEEK ? 2 : 1);
 
 // A dev build may be asked for another day's course (make web DAY=n), to see
 // it before players do. A built game ignores the request.

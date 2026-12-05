@@ -27,6 +27,7 @@
 
 import { PerspectiveCamera, Vector3 } from "three";
 import { TILE, STEP_H } from "./constants.js";
+import { trackAt } from "./course.js";
 
 const PITCH = 1.0; // radians below the horizon, about 57°
 const MARGIN = 0.9; // the box keeps within 90% of the screen
@@ -57,6 +58,12 @@ export function holeBox(h) {
   // is off the lane.
   if (h.structures?.length) y1 += 2.5;
   if (h.blimp) take(h.blimp.from.x, h.blimp.from.z, h.blimp.from.y);
+  // A roller coaster's track humps up and bows out over its ravine.
+  if (h.blimp?.kind === "coaster")
+    for (let k = 0; k <= 10; k++) {
+      const p = trackAt(h.blimp, k / 10);
+      take(p.x, p.z, p.y + 0.5);
+    }
   take(h.cup.x, h.cup.z);
   return {
     x0,

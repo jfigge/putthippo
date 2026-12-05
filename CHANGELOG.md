@@ -6,6 +6,14 @@ into that version's section, and hippoherd.com shows every version from 1.0.0.
 
 ## Unreleased
 
+- Third generator: today's course from #7 and the weekly tour from week #1; Free play takes it
+- Longer holes (9–15 squares), in shapes of their own: long straights, switchbacks and S-bends
+- Fewer repeats: a round leans away from what it has laid out; one blimp hole a round at most, its loop of varied size
+- Busier holes: fewer bare squares, and now and then two things on one (posts and sand, a gate before water, posts by a belt)
+- Cambered squares, conveyor belts, bowls and volcanoes, and tunnel pipes that take you under the lane
+- Roller coaster: ride the car over the ravine, or go the long way round
+- Blimp ramp: the felt rises where the ramp is drawn (new courses)
+- Multi-player: rooms need the same version (protocol 4)
 - Camera: swings round behind the ball as it's putted, on a touch screen too
 - Power: the meter is a share of a full putt's roll, so half the meter rolls half as far
 - Multi-player: a ball that stops as it hits another clicks once, not over and over

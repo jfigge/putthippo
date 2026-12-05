@@ -774,12 +774,7 @@ export function boot({ createRenderer, w = window }) {
         if (mine || h === "ball" || h === "cannon") (sfx[h] || sfx.wall)();
       const b = bodyOf(G.ls.world, e.seat);
       if (e.hits.includes("cannon")) cannonFired(b, mine);
-      if (mine && e.hits.includes("pipe"))
-        msg("Back you go!", "that door leads backwards", 1500);
-      if (mine && e.hits.includes("aboard"))
-        msg("All aboard!", "next stop: the far side", 1600, true);
-      if (mine && e.hits.includes("lamp"))
-        msg("Lights out!", "wherever the lamp was pointing", 1300, true);
+      if (mine) hitMessages(e.hits);
       return;
     }
     if (!mine) {
@@ -1510,18 +1505,27 @@ export function boot({ createRenderer, w = window }) {
     renderer.render(view.scene, view.camera);
   }
 
+  // What one's own ball just did, said.
+  function hitMessages(hits) {
+    if (hits.includes("pipe"))
+      msg("Back you go!", "that door leads backwards", 1500);
+    if (hits.includes("aboard"))
+      if (G.hole.blimp?.kind === "coaster")
+        msg("Hold on tight!", "next stop: the far side", 1600, true);
+      else msg("All aboard!", "next stop: the far side", 1600, true);
+    if (hits.includes("lamp"))
+      msg("Lights out!", "wherever the lamp was pointing", 1300, true);
+    if (hits.includes("spout"))
+      msg("Down the pipe!", "and out further on", 1300, true);
+  }
+
   function tick() {
     G.k++;
     if (G.putt) {
       step(G.putt);
       for (const h of G.putt.hits) (sfx[h] || sfx.wall)();
-      if (G.putt.hits.includes("pipe"))
-        msg("Back you go!", "that door leads backwards", 1500);
       if (G.putt.hits.includes("cannon")) cannonFired(G.putt, true);
-      if (G.putt.hits.includes("aboard"))
-        msg("All aboard!", "next stop: the far side", 1600, true);
-      if (G.putt.hits.includes("lamp"))
-        msg("Lights out!", "wherever the lamp was pointing", 1300, true);
+      hitMessages(G.putt.hits);
       if (G.putt.done) settled(G.putt);
     }
     const gh = G.ghost;

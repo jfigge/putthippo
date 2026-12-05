@@ -159,6 +159,16 @@ export const sfx = {
     tone(988, 0.4, { type: "sine", vol: 0.2 });
     noise(0.4, { vol: 0.12, freq: 900, q: 1, sweep: 1.8, delay: 0.05 });
   },
+  // Onto a conveyor belt: a low mechanical whirr.
+  belt: () => {
+    tone(110, 0.22, { type: "sawtooth", vol: 0.06, slide: 1.2 });
+    noise(0.2, { vol: 0.05, freq: 400, q: 2 });
+  },
+  // Out of a tunnel pipe: a hollow gulp, rising.
+  spout: () => {
+    tone(200, 0.16, { type: "sine", vol: 0.3, slide: 2.2 });
+    noise(0.18, { vol: 0.1, freq: 700, q: 1.5, sweep: 1.6 });
+  },
   fell: () => {
     tone(700, 0.35, { type: "sine", vol: 0.25, slide: 0.3 });
     noise(0.12, { vol: 0.2, freq: 500, q: 1, delay: 0.35 });

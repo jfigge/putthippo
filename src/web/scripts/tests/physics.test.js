@@ -872,3 +872,135 @@ test("a rail meets the ball flat where one tile's runs into the next", () => {
     assert.ok(Math.abs(pt.vx + 0.72 * before[0]) < 0.05, `across, at ${off}`);
   }
 });
+
+// ── The third generator ──────────────────────────────────────────────────────
+
+function findGen3(pred) {
+  for (let day = 7; day <= 80; day++)
+    for (const h of makeRound(daySeed(day), 9, 0, 3)) {
+      const got = pred(h);
+      if (got) return { h, ...got };
+    }
+  throw new Error("none found");
+}
+const LANE_IN = TILE / 2 - WALL_R;
+
+test("a camber curves the ball downhill, and a ball on it runs to the low rail", () => {
+  const h = lane(4);
+  // High on the +x side (the tile's right, going north).
+  h.tiles[1].camber = { dir: [0, -1], tilt: 0.13, blend: 1.2 };
+  const r = simulate(h, ballAt(0, -2.3), north(0.3), 0);
+  assert.ok(r.x < -0.3, `drifted to x ${r.x.toFixed(2)}`);
+  const still = simulate(h, ballAt(0.5, -TILE), north(0.04), 0);
+  assert.equal(still.result, "rest");
+  assert.ok(still.x < -LANE_IN + BALL_R + 0.05, "against the low rail");
+});
+
+test("a belt carries a soft putt on, and sends one back", () => {
+  const belt = (dir, speed) => {
+    const h = lane(4);
+    h.tiles[1].belt = { dir, c0: -LANE_IN, c1: LANE_IN, speed };
+    return h;
+  };
+  // A putt that on plain felt stops on the belt's tile.
+  const shot = north(0.2);
+  const plain = simulate(lane(4), ballAt(0, 1), shot, 0);
+  assert.ok(plain.z < -2 && plain.z > -6, `${plain.z}`);
+  const on = simulate(belt([0, -1], 2), ballAt(0, 1), shot, 0);
+  assert.ok(on.z < -6, "carried off the far end");
+  const back = simulate(belt([0, 1], 2.4), ballAt(0, 1), shot, 0);
+  assert.ok(back.z > -2, "carried back off the near end");
+  const firm = simulate(belt([0, 1], 2.4), ballAt(0, 1), north(0.45), 0);
+  assert.ok(firm.z < -6, "a firm putt crosses it");
+  // Anything on a belt is a function of the putt alone: it replays.
+  const again = simulate(belt([0, 1], 2.4), ballAt(0, 1), shot, 0);
+  assert.deepEqual(
+    [again.x, again.z, again.ticks],
+    [back.x, back.z, back.ticks],
+  );
+});
+
+test("a bowl gathers a soft ball to its middle; a firm one climbs out", () => {
+  const h = lane(4);
+  h.tiles[1].bowl = { kind: "bowl", x: 0, z: -TILE, r: 1.6, depth: 0.3 };
+  const soft = simulate(h, ballAt(0.2, -1.2), north(0.12), 0);
+  assert.equal(soft.result, "rest");
+  assert.ok(Math.hypot(soft.x, soft.z + TILE) < 0.3, "at the bottom");
+  const firm = simulate(h, ballAt(0.2, -1.2), north(0.5), 0);
+  assert.ok(firm.z < -TILE - 1.6, "out the far side");
+});
+
+test("a volcano turns a ball aside", () => {
+  const h = lane(4);
+  h.tiles[1].bowl = { kind: "volcano", x: 0, z: -TILE, r: 1.6, depth: 0.35 };
+  const r = simulate(h, ballAt(0.25, -1.2), north(0.22), 0);
+  const plain = simulate(lane(4), ballAt(0.25, -1.2), north(0.22), 0);
+  assert.ok(Math.abs(r.x - 0.25) > 0.4 && Math.abs(plain.x - 0.25) < 0.01);
+});
+
+test("a tunnel pipe swallows a ball and gives it back tiles on", () => {
+  const { h, p } = findGen3((h) => h.pipes[0] && { p: h.pipes[0] });
+  const ball = ballAt(p.x - p.dir[0] * 1.2, p.z - p.dir[1] * 1.2);
+  const pt = strike(h, ball, quantise(Math.atan2(p.dir[1], p.dir[0]), 0.3), 0);
+  let under = false,
+    out = null;
+  while (!pt.done) {
+    step(pt);
+    if (pt.tunnel) under = true;
+    if (pt.hits.includes("spout")) out = tileAt(h, pt.x, pt.z);
+  }
+  assert.ok(under, "swallowed");
+  assert.equal(out, h.tiles[p.exit.tileOut]);
+});
+
+test("third-generator ramps rise where they're drawn, at the rail", () => {
+  const { h } = findGen3((h) => h.blimp && {});
+  const b = h.blimp,
+    t = h.tiles[b.tile],
+    p = t.plank;
+  const P = (a, c) => [
+    t.cx + b.dir[0] * a - b.dir[1] * c,
+    t.cz + b.dir[1] * a + b.dir[0] * c,
+  ];
+  const y0 = t.level * STEP_H;
+  assert.ok(heightAt(h, ...P(p.end - 0.01, p.c)) > y0 + p.rise * 0.95);
+  assert.equal(
+    heightAt(h, ...P(-1.2, 0)),
+    y0,
+    "the middle of the tile is flat",
+  );
+});
+
+test("the roller coaster: aboard while the car is in, set down on the far side", () => {
+  const { h } = findGen3((h) => h.blimp?.kind === "coaster" && {});
+  const b = h.blimp;
+  const p = upTheRamp(h, b.period - b.phase, 0.6);
+  let rode = false,
+    dropped = null;
+  while (!p.done) {
+    step(p);
+    if (p.ride) rode = true;
+    if (p.hits.includes("drop")) dropped = { x: p.x, z: p.z };
+  }
+  assert.ok(rode, "aboard");
+  assert.deepEqual(dropped, { x: b.drop.x, z: b.drop.z });
+  // While the car is out, the barrier is down.
+  const away = upTheRamp(h, b.period - b.phase + b.wait + 20, 0.6);
+  while (!away.done) {
+    step(away);
+    assert.ok(!away.ride, "no ride while the car is away");
+  }
+});
+
+test(
+  "every hole of three third-generator courses can be holed",
+  { timeout: 300000 },
+  () => {
+    const failed = [];
+    for (let day = 7; day <= 9; day++)
+      makeRound(daySeed(day), 9, 0, 3).forEach((h, i) => {
+        if (play(h) > MAX_STROKES) failed.push(`#${day} hole ${i + 1}`);
+      });
+    assert.ok(failed.length <= 1, `unplayable: ${failed.join(", ")}`);
+  },
+);

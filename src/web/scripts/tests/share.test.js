@@ -122,6 +122,7 @@ test("a Free play round says which generator laid its course out", () => {
   assert.equal(decodeRound(encodeRound(free)).gen, 1);
   assert.equal(decodeRound(encodeRound({ ...free, gen: 1 })).gen, 1);
   assert.equal(decodeRound(encodeRound({ ...free, gen: 2 })).gen, 2);
+  assert.equal(decodeRound(encodeRound({ ...free, gen: 3 })).gen, 3);
   // A day's or a week's is the day's or the week's own (daily.js).
   assert.equal(decodeRound(encodeRound({ ...round, gen: 2 })).gen, undefined);
 });

@@ -38,8 +38,10 @@ import { TILE, STEP_H, WALL_R, BALL_R, WATER_SKIM } from "./constants.js";
 // which days and weeks get it; everything the first one lays out, it lays
 // out exactly as it always did (course.test.js pins it). The second adds the
 // jump, the lighthouse, the pirate ship's flag, and water that varies in
-// size and can be skimmed.
-export const GEN = 2;
+// size and can be skimmed. The third lays out longer holes of more shapes,
+// leans away from what its round has had, and adds the camber, the belt,
+// the bowl and the volcano, the tunnel pipe and the roller coaster.
+export const GEN = 3;
 
 // ── Structures and bridges ───────────────────────────────────────────────────
 // A structure stands across a straight tile, rail to rail, so the only way
@@ -129,6 +131,36 @@ const SAND_R = 1.1;
 // Bumps about 0.85 across and up to 0.2 high: big enough to see and feel.
 export const MOGULS = { size: 1.5, wave: [0.75, 0.96], amp: [0.12, 0.19] };
 
+// ── The third generator's things ─────────────────────────────────────────────
+// A cambered tile: the felt tilted rail to rail, so the ball curves downhill
+// and comes to rest against the low rail. It eases in over `blend` from each
+// end of the tile, so it meets the felt either side level. Below about
+// ROLL / G (0.10) a ball can stop on the slope; steeper, it always runs down.
+export const CAMBER = { blend: 1.2, tilt: [0.06, 0.11] };
+// A conveyor belt: a band of moving felt along the lane, rail to rail or
+// against one rail, running on toward the cup or back toward the tee. The
+// felt's resistance drags a ball toward the belt's own speed, so a soft putt
+// is carried and a firm one crosses it.
+export const BELT = { width: [1.4, 2.2], speed: [1.6, 2.4] };
+// A bowl (a dish that gathers the ball to its middle) or a volcano (a cone
+// that sheds it, with a crater a gentle putt can settle in): smooth waves of
+// (1 + cos), flat and level with the felt at the edge, as moguls are.
+export const BOWL = { r: [1.3, 1.7], depth: [0.22, 0.34], crater: 0.35 };
+// A tunnel pipe: an open mouth against one rail, facing the tee, that takes
+// a ball under the lane and gives it back out of a pipe in the rail 2 to 4
+// tiles on: a short cut, if you hit the mouth square.
+export const PIPE = { at: -0.6, half: 0.26, len: 1.1, h: 0.5 };
+// The roller coaster: the blimp's loop, but a station at the corner and a
+// car that runs a track over a ravine to the far side. It waits less and
+// runs faster than the blimp, and the track sways and humps on the way.
+export const COASTER = {
+  wait: 170,
+  stay: 90,
+  speed: 4.5,
+  low: 0.3,
+  hump: [1.1, 1.6],
+};
+
 // The lighthouse (second generator): a square stone base with one door,
 // on a harbour wall that closes the lane, and a striped tower. Whatever
 // goes in the door is carried up to the lamp and let go the way the lamp
@@ -206,6 +238,8 @@ const NAMES_B = [
   "Stairs",
 ];
 
+const isStraight = (t) => t.inDir && t.outDir && same(t.inDir, t.outDir);
+
 // The seed of hole `index` of the round seeded `seed`.
 export const holeSeed = (seed, index) => hash(`${seed >>> 0}:${index}`);
 
@@ -213,21 +247,61 @@ export const holeSeed = (seed, index) => hash(`${seed >>> 0}:${index}`);
 // weekly tour: every hole laid out as if it were well into a round (longer,
 // turnier, more in the way), building to the hardest by the last.
 // `gen` is the generator (GEN above; daily.js picks it for a day or a week).
-export function makeRound(seed, holes, tier = 0, gen = 1) {
+//
+// From the third generator a round remembers what its holes have laid out
+// (`memo`: the things on the lane, the structures, the lanes' shapes, the
+// blimp and the coaster), and each hole leans away from what came before.
+// So hole i of a third-generator round is only itself laid out after the
+// holes before it: courseHole. The memo is never kept on a hole, so a
+// course's JSON (and its pinned hash) is only the holes.
+export function makeRound(seed, holes, tier = 0, gen = 1, upTo = holes) {
   const list = [];
-  for (let i = 0; i < holes; i++)
-    list.push(makeHole(holeSeed(seed, i), i, holes, tier, gen));
+  const memo = gen >= 3 ? roundMemo() : undefined;
+  for (let i = 0; i < upTo; i++)
+    list.push(makeHole(holeSeed(seed, i), i, holes, tier, gen, memo));
   return list;
 }
 
-export function makeHole(seed, index = 0, total = 9, tier = 0, gen = 1) {
+// Hole i of the round seeded `seed`, alone.
+export const courseHole = (seed, i, total = 9, tier = 0, gen = 1) =>
+  gen >= 3
+    ? makeRound(seed, total, tier, gen, i + 1)[i]
+    : makeHole(holeSeed(seed, i), i, total, tier, gen);
+
+const roundMemo = () => ({ used: {}, kinds: {}, styles: {}, loops: {} });
+const bump = (o, k) => (o[k] = (o[k] || 0) + 1);
+
+export function makeHole(
+  seed,
+  index = 0,
+  total = 9,
+  tier = 0,
+  gen = 1,
+  memo = gen >= 3 ? roundMemo() : undefined,
+) {
   const r = mulberry32(seed);
   // How far into the round, 0…1: the difficulty everything below scales by.
   const at = total > 1 ? index / (total - 1) : 0.5;
   const d = tier ? 0.35 + 0.65 * at : at;
   // Now and then a blimp hole: a loop round the blimp's pond (blimpLoop).
-  const loop = d > 0.15 && r.chance(0.3) ? blimpLoop(r) : null;
-  const path = loop ? loop.path : walk(r, d);
+  // From the third generator a loop of its own size (ringLoop), round the
+  // blimp's pond or under the roller coaster, at most one of each a round;
+  // and every other hole a shape of its own (walk3).
+  let loop, style;
+  if (gen < 3) loop = d > 0.15 && r.chance(0.3) ? blimpLoop(r) : null;
+  else {
+    loop = pickLoop(r, d, total, memo);
+    if (!loop)
+      style = pickW(
+        r,
+        LANES.map((s) => [s, 0.45 ** (memo.styles[s] || 0)]),
+      );
+  }
+  const path = loop
+    ? loop.path
+    : gen >= 3
+      ? walk3(r, d, style, r.range(0.6, 1.5))
+      : walk(r, d);
   const tiles = path.map(([gx, gz], i) => ({
     gx,
     gz,
@@ -303,7 +377,7 @@ export function makeHole(seed, index = 0, total = 9, tier = 0, gen = 1) {
     z: tl.cz + tl.inDir[1] * 0.7 + cr[1] * cs,
   };
 
-  const blimp = loop ? makeBlimp(r, tiles, loop) : null;
+  const blimp = loop ? makeBlimp(r, tiles, loop, gen) : null;
 
   // Obstacles. The tee and the cup's tile stay clear; spinners and gates
   // want a straight tile, so the ball meets them head on.
@@ -312,77 +386,13 @@ export function makeHole(seed, index = 0, total = 9, tier = 0, gen = 1) {
     gates = [],
     sands = [],
     waters = [],
-    structures = [];
+    structures = [],
+    pipes = [];
   let moving = 0;
-  for (let i = 1; i < last; i++) {
-    const t = tiles[i];
-    if (t.ramp || t.bridge || t.feature || t.landing) continue;
-    // Where a jump comes down stays clear.
-    if (tiles[i - 1].jump) continue;
-    const dir = t.inDir,
-      cross = right(dir);
-    const at = (along, side) => [
-      t.cx + dir[0] * along + cross[0] * side,
-      t.cz + dir[1] * along + cross[1] * side,
-    ];
-    const sp = straight(t);
-    if (
-      sp &&
-      !loop &&
-      !structures.length &&
-      r.chance(0.2 + 0.15 * d + (tier ? 0.1 : 0))
-    ) {
-      t.feature = "structure";
-      structures.push(makeStructure(r, tiles, i, gen));
-      continue;
-    }
-    // Now and then (rarer than the rest) rollers or a mogul field. (The
-    // first generator draws nothing here.)
-    if (gen >= 2 && r.chance(0.06)) {
-      if (sp && r.chance(0.7)) {
-        t.feature = "rollers";
-        const waves = r.int(...ROLLERS.waves);
-        // Three shorter waves curve more sharply: lower, for the same window.
-        const amp =
-          r.range(ROLLERS.amp[0], ROLLERS.amp[1] + 0.02 * d) *
-          (waves > 2 ? 0.7 : 1);
-        t.rollers = { dir, len: ROLLERS.len, waves, amp };
-      } else {
-        t.feature = "moguls";
-        const mr = Math.min(SAND_R * MOGULS.size, LANE_HALF - 0.05);
-        // On its tile, clear of the rails.
-        const room = LANE_HALF - mr - 0.05,
-          way = Math.min(0.3, HALF - mr - 0.02);
-        const [x, z] = at(r.range(-way, way), r.range(-room, room));
-        t.moguls = {
-          x,
-          z,
-          r: mr,
-          wave: r.range(...MOGULS.wave),
-          amp: r.range(MOGULS.amp[0], MOGULS.amp[1] + 0.03 * d),
-        };
-      }
-      continue;
-    }
-    // The tour leaves fewer tiles bare, and leans to gates, sand and water.
-    const roll = tier ? 0.2 + 0.8 * r.next() : r.next();
-    const movingOk = sp && (d >= 0.3 || moving === 0);
-    const f =
-      roll < 0.34 - 0.18 * d
-        ? null
-        : roll < 0.52
-          ? "bumpers"
-          : roll < 0.66
-            ? movingOk
-              ? "spinner"
-              : "sand"
-            : roll < 0.78
-              ? movingOk
-                ? "gate"
-                : "bumpers"
-              : roll < 0.89
-                ? "sand"
-                : "water";
+
+  // One thing on tile t. (Each draws exactly what it always has: the first
+  // two generators' courses depend on it.)
+  const lay = (f, t, at, cross, sp) => {
     t.feature = f;
     if (f === "bumpers") {
       const spots = [];
@@ -441,6 +451,108 @@ export function makeHole(seed, index = 0, total = 9, tier = 0, gen = 1) {
       const [x, z] = at(r.range(-0.8, 0.8), side);
       waters.push({ x, z, r: 0.85 });
     }
+  };
+  const layRollers = (t, dir) => {
+    t.feature = "rollers";
+    const waves = r.int(...ROLLERS.waves);
+    // Three shorter waves curve more sharply: lower, for the same window.
+    const amp =
+      r.range(ROLLERS.amp[0], ROLLERS.amp[1] + 0.02 * d) *
+      (waves > 2 ? 0.7 : 1);
+    t.rollers = { dir, len: ROLLERS.len, waves, amp };
+  };
+  const layMoguls = (t, at) => {
+    t.feature = "moguls";
+    const mr = Math.min(SAND_R * MOGULS.size, LANE_HALF - 0.05);
+    // On its tile, clear of the rails.
+    const room = LANE_HALF - mr - 0.05,
+      way = Math.min(0.3, HALF - mr - 0.02);
+    const [x, z] = at(r.range(-way, way), r.range(-room, room));
+    t.moguls = {
+      x,
+      z,
+      r: mr,
+      wave: r.range(...MOGULS.wave),
+      amp: r.range(MOGULS.amp[0], MOGULS.amp[1] + 0.03 * d),
+    };
+  };
+
+  // The third generator's own (below): what this hole has laid out so far,
+  // to lean away from it as the round's memo leans away from the round's.
+  const held = {};
+  const third = gen >= 3 && {
+    held,
+    lay,
+    layRollers,
+    layMoguls,
+    tiles,
+    last,
+    loop,
+    tier,
+    d,
+    memo,
+    pipes,
+    gates,
+    waters,
+    sands,
+    bumpers,
+    structures,
+    moving: () => moving,
+  };
+
+  for (let i = 1; i < last; i++) {
+    const t = tiles[i];
+    if (t.ramp || t.bridge || t.feature || t.landing) continue;
+    // Where a jump comes down stays clear.
+    if (tiles[i - 1].jump) continue;
+    const dir = t.inDir,
+      cross = right(dir);
+    const at = (along, side) => [
+      t.cx + dir[0] * along + cross[0] * side,
+      t.cz + dir[1] * along + cross[1] * side,
+    ];
+    const sp = straight(t);
+    if (third) {
+      layThird(r, third, i, at);
+      continue;
+    }
+    if (
+      sp &&
+      !loop &&
+      !structures.length &&
+      r.chance(0.2 + 0.15 * d + (tier ? 0.1 : 0))
+    ) {
+      t.feature = "structure";
+      structures.push(makeStructure(r, tiles, i, gen));
+      continue;
+    }
+    // Now and then (rarer than the rest) rollers or a mogul field. (The
+    // first generator draws nothing here.)
+    if (gen >= 2 && r.chance(0.06)) {
+      if (sp && r.chance(0.7)) layRollers(t, dir);
+      else layMoguls(t, at);
+      continue;
+    }
+    // The tour leaves fewer tiles bare, and leans to gates, sand and water.
+    const roll = tier ? 0.2 + 0.8 * r.next() : r.next();
+    const movingOk = sp && (d >= 0.3 || moving === 0);
+    const f =
+      roll < 0.34 - 0.18 * d
+        ? null
+        : roll < 0.52
+          ? "bumpers"
+          : roll < 0.66
+            ? movingOk
+              ? "spinner"
+              : "sand"
+            : roll < 0.78
+              ? movingOk
+                ? "gate"
+                : "bumpers"
+              : roll < 0.89
+                ? "sand"
+                : "water";
+    lay(f, t, at, cross, sp);
   }
 
   const walls = railsOf(tiles);
@@ -469,22 +581,26 @@ export function makeHole(seed, index = 0, total = 9, tier = 0, gen = 1) {
     }
   }
   tiles.forEach((t, i) => t.bridge && walls.push(...bridgeRails(t, i)));
-  const faces = structures.flatMap(structureFaces);
+  const faces = [
+    ...structures.flatMap(structureFaces),
+    ...pipes.flatMap(pipeFaces),
+  ];
   const turns = tiles.filter(
     (t) => t.inDir && t.outDir && !same(t.inDir, t.outDir),
   ).length;
+  // The third generator's belts, bowls, volcanoes and coaster count too;
+  // and its holes being longer, a long one is thirteen tiles, not eleven.
   const hazards =
     spinners.length +
     gates.length +
     waters.length +
     structures.length +
-    tiles.filter((t) => t.rollers || t.moguls).length;
+    tiles.filter((t) => t.rollers || t.moguls || t.belt || t.bowl).length +
+    (blimp?.kind === "coaster" ? 1 : 0);
+  const long = tiles.length >= (gen >= 3 ? 13 : 11);
   const par = Math.max(
     2,
-    Math.min(
-      5,
-      2 + (turns >= 2) + (turns >= 5) + (hazards >= 2) + (tiles.length >= 11),
-    ),
+    Math.min(5, 2 + (turns >= 2) + (turns >= 5) + (hazards >= 2) + long),
   );
 
   const hole = {
@@ -510,8 +626,410 @@ export function makeHole(seed, index = 0, total = 9, tier = 0, gen = 1) {
   // The second generator's flagstick is solid (physics.js), and is taken
   // out for a putt from the cup's own square.
   if (gen >= 2) hole.pin = true;
-  hole.scenery = scenery(r, hole);
+  if (gen >= 3) hole.pipes = pipes;
+  hole.scenery = scenery(r, hole, gen);
+  if (memo) {
+    if (style) bump(memo.styles, style);
+    if (loop) bump(memo.loops, loop.kind);
+    for (const st of structures) bump(memo.kinds, st.kind);
+  }
   return hole;
+}
+
+// ── The third generator ──────────────────────────────────────────────────────
+
+// One of `entries` ([value, weight]), drawn by weight with one draw.
+function pickW(r, entries) {
+  const live = entries.filter(([, w]) => w > 0);
+  let x = r.next() * live.reduce((a, [, w]) => a + w, 0);
+  for (const [v, w] of live) if ((x -= w) < 0) return v;
+  return live[live.length - 1][0];
+}
+
+// A third-generator lane has a shape of its own: meandering as before, long
+// straights, switchbacks (U-turns one tile apart) or S-bends (a jog one
+// tile across and straight on). A round leans away from shapes it has had.
+const LANES = ["meander", "straights", "switchback", "sbend"];
+
+// Longer than the first two's: 9–11 tiles on the first hole and 11–15 on
+// the last. `turnK` makes one hole turnier than another of its place.
+function walk3(r, d, style, turnK) {
+  const lo = 9 + Math.round(d * 2),
+    hi = 11 + Math.round(d * 4);
+  const tw = (0.9 + d * 1.2) * turnK;
+  const bends = style === "switchback" || style === "sbend";
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const n = r.int(lo, hi);
+    const path = [[0, 0]];
+    const seen = new Set([key(0, 0)]);
+    let dir = N,
+      run = 1, // tiles since the last turn, counting the turn's own
+      last = 0, // that turn: −1 left, 1 right
+      leg = r.int(2, 4),
+      mid = false, // between a switchback's or an S-bend's two turns
+      next = r.chance(0.5) ? 1 : -1,
+      ok = true;
+    for (let i = 1; i < n && ok; i++) {
+      const [x, z] = path[path.length - 1];
+      // Weights for straight on, left and right.
+      let w = [3, tw, tw];
+      if (style === "straights") w = run < leg ? [8, 0.3, 0.3] : [0.3, 3, 3];
+      else if (bends) {
+        let turn = 0;
+        if (mid) {
+          // A U-turn turns the same way again after one tile across (any
+          // sooner and the lane would run beside itself); a jog turns
+          // straight back.
+          if (style === "switchback" ? run >= 2 : run >= 1)
+            turn = style === "switchback" ? last : -last;
+        } else if (run >= leg) turn = next;
+        w = turn ? (turn < 0 ? [0.4, 6, 0.1] : [0.4, 0.1, 6]) : [6, 0.3, 0.3];
+      }
+      const opts = [
+        [[dir, 0], w[0]],
+        [[left(dir), -1], w[1]],
+        [[right(dir), 1], w[2]],
+      ].filter(([[o]]) => free(x + o[0], z + o[1], x, z, seen));
+      if (!opts.length) {
+        ok = false;
+        break;
+      }
+      const [o, turned] = pickW(r, opts);
+      if (turned) {
+        if (bends) {
+          if (mid) {
+            mid = false;
+            leg = r.int(2, 4);
+            // A switchback's next U-turn folds the other way, on across.
+            next = style === "switchback" ? -turned : r.chance(0.5) ? 1 : -1;
+          } else mid = true;
+        } else if (style === "straights") leg = r.int(3, 5);
+        last = turned;
+        run = 1;
+      } else run++;
+      dir = o;
+      path.push([x + o[0], z + o[1]]);
+      seen.add(key(x + o[0], z + o[1]));
+    }
+    if (ok) return path;
+  }
+  return Array.from({ length: lo }, (_, i) => [0, -i]);
+}
+
+// A loop hole, now and then and never two of a kind in a round (in a tour of
+// eighteen, two): round the blimp's pond, or under the roller coaster.
+function pickLoop(r, d, total, memo) {
+  if (d <= 0.15) return null;
+  const roll = r.next();
+  const kind = roll < 0.16 ? "blimp" : roll < 0.32 ? "coaster" : null;
+  if (!kind || (memo.loops[kind] || 0) >= Math.ceil(total / 9)) return null;
+  return ringLoop(r, kind);
+}
+
+// blimpLoop's shape (below) of any size: up `a` tiles to the corner (i),
+// out `w` to the side, up g + 1, and back `w` to the far side (j), straight
+// across g tiles of pond or ravine from i; then on to the cup, turning as it
+// likes, 13 to 15 tiles in all.
+function ringLoop(r, kind) {
+  const a = r.int(3, 4);
+  const g = kind === "coaster" ? r.int(2, 3) : r.int(1, 2);
+  const w = g === 3 ? 2 : r.int(2, 3);
+  const s = r.chance(0.5) ? 1 : -1;
+  const path = [];
+  for (let k = 0; k < a; k++) path.push([0, -k]);
+  const top = -(a + g);
+  for (let k = 1; k <= w; k++) path.push([s * k, -(a - 1)]);
+  for (let k = 1; k <= g + 1; k++) path.push([s * w, -(a - 1) - k]);
+  for (let k = w - 1; k >= 0; k--) path.push([s * k, top]);
+  const j = path.length - 1;
+  walkOn(r, path, Math.max(2, Math.min(5, r.int(13, 15) - path.length)));
+  return { path, i: a - 1, j, climb: a + w, kind, s };
+}
+
+// `c` more tiles from the end of `path`: straight on (north, away from the
+// loop) first, then as the walk likes, as far as it can go.
+function walkOn(r, path, c) {
+  const seen = new Set(path.map(([x, z]) => key(x, z)));
+  let dir = N;
+  for (let k = 0; k < c; k++) {
+    const [x, z] = path[path.length - 1];
+    const opts = (
+      k === 0
+        ? [[N, 1]]
+        : [
+            [dir, 3],
+            [left(dir), 1],
+            [right(dir), 1],
+          ]
+    ).filter(([o]) => free(x + o[0], z + o[1], x, z, seen));
+    if (!opts.length) return;
+    dir = pickW(r, opts);
+    path.push([x + dir[0], z + dir[1]]);
+    seen.add(key(x + dir[0], z + dir[1]));
+  }
+}
+
+// What goes on tile i of a third-generator hole. A structure first, as
+// before; then, unless the tile is left bare (less often than before),
+// one thing drawn by weight, each weight shrinking with every time the
+// round has had that thing (0.85 a time) and every time this hole has
+// (0.4), so a round is a mix and a hole rarely repeats itself; and now and
+// then a second thing on the same flat tile.
+function layThird(r, o, i, at) {
+  const { tiles, d, memo, held, tier } = o;
+  const t = tiles[i],
+    prev = tiles[i - 1];
+  const dir = t.inDir,
+    cross = right(dir);
+  const sp = isStraight(t);
+  // Never a structure just past a belt: it would hold a ball to its wall.
+  if (
+    sp &&
+    !o.loop &&
+    !o.structures.length &&
+    !prev.belt &&
+    r.chance(0.2 + 0.15 * d + (tier ? 0.1 : 0))
+  ) {
+    t.feature = "structure";
+    o.structures.push(makeStructure(r, tiles, i, 3, memo));
+    return;
+  }
+  if (r.chance(tier ? 0.12 - 0.06 * d : 0.24 - 0.14 * d)) return;
+  const movingOk = sp && (d >= 0.3 || o.moving() === 0);
+  // The tour leans to gates, sand and water.
+  const lean = tier ? 1.5 : 1;
+  const out =
+    sp && !o.loop && !o.pipes.length ? outletFor(tiles, i, o.last) : -1;
+  // Bowls dig down: not on the lowest level, whose felt is near the base.
+  const deep = t.level >= 0;
+  const things = [
+    ["bumpers", 0.16, true],
+    ["spinner", 0.1, movingOk],
+    ["gate", 0.09 * lean, movingOk],
+    ["sand", 0.09 * lean, true],
+    ["water", 0.09 * lean, true],
+    ["rollers", 0.03, sp],
+    ["moguls", 0.03, true],
+    ["camber", 0.07, sp],
+    ["belt", 0.06, sp && d >= 0.2 && prev.feature !== "structure"],
+    ["bowl", 0.03, deep],
+    ["volcano", 0.03, deep],
+    ["pipe", 0.04, out > 0],
+  ];
+  const f = pickW(
+    r,
+    things
+      .filter(([, , ok]) => ok)
+      .map(([f, w]) => [
+        f,
+        w * 0.85 ** (memo.used[f] || 0) * 0.4 ** (held[family(f)] || 0),
+      ]),
+  );
+  bump(memo.used, f);
+  bump(held, family(f));
+  if (f === "rollers") o.layRollers(t, dir);
+  else if (f === "moguls") o.layMoguls(t, at);
+  else if (f === "camber") layCamber(r, t, d);
+  else if (f === "belt") layBelt(r, t, d);
+  else if (f === "bowl" || f === "volcano") layBowl(r, t, at, f, d);
+  else if (f === "pipe") o.pipes.push(layPipe(r, tiles, i, out));
+  else o.lay(f, t, at, cross, sp);
+  if (
+    (f === "sand" || f === "gate" || f === "belt") &&
+    r.chance(0.15 + 0.15 * d)
+  )
+    pairUp(r, o, f, t, at);
+}
+
+// Bumpy felt of every kind counts as one thing in a hole, so a long hole
+// isn't lumps from end to end.
+const family = (f) =>
+  f === "moguls" || f === "rollers" || f === "bowl" || f === "volcano"
+    ? "lumps"
+    : f;
+
+// A second thing on a flat tile: bumper posts clear of the sand, water
+// beyond a gate (moved back to make room), or posts beside a belt.
+function pairUp(r, o, f, t, at) {
+  if (f === "gate") {
+    const g = o.gates[o.gates.length - 1];
+    [g.x, g.z] = at(-0.9, 0);
+    const wr = r.range(0.45, 0.55);
+    const side = (r.chance(0.5) ? 1 : -1) * (LANE_HALF - wr - 0.04);
+    const [x, z] = at(0.9, side);
+    o.waters.push({ x, z, r: wr, skim: WATER_SKIM });
+    bump(o.memo.used, "water");
+    return;
+  }
+  // Where posts may stand: the bumpers' grid, off the sand or the belt.
+  let spots = [];
+  for (const a of [-1.15, 0, 1.15])
+    for (const s of [-1.1, 0, 1.1]) spots.push([a, s]);
+  if (f === "sand") {
+    const sd = o.sands[o.sands.length - 1];
+    spots = spots.filter(([a, s]) => {
+      const [x, z] = at(a, s);
+      return Math.hypot(x - sd.x, z - sd.z) > SAND_R + 0.35;
+    });
+  } else {
+    const b = t.belt;
+    spots = spots.filter(([, s]) => s < b.c0 - 0.35 || s > b.c1 + 0.35);
+  }
+  if (!spots.length) return;
+  const n = r.int(1, Math.min(2, spots.length));
+  for (let k = 0; k < n; k++) {
+    const [a, s] = spots.splice(r.int(0, spots.length - 1), 1)[0];
+    const [x, z] = at(a, s);
+    o.bumpers.push({ x, z, r: 0.22 });
+  }
+  bump(o.memo.used, "bumpers");
+}
+
+function layCamber(r, t, d) {
+  t.feature = "camber";
+  const [lo, hi] = CAMBER.tilt;
+  t.camber = {
+    dir: t.inDir,
+    tilt: (r.chance(0.5) ? 1 : -1) * r.range(lo, hi + 0.04 * d),
+    blend: CAMBER.blend,
+  };
+}
+
+function layBelt(r, t, d) {
+  t.feature = "belt";
+  const w = r.range(...BELT.width);
+  // Against one rail, in the middle, or against the other.
+  const where = r.int(0, 2);
+  const c0 = where === 0 ? -LANE_HALF : where === 1 ? -w / 2 : LANE_HALF - w;
+  const on = r.chance(0.6);
+  t.belt = {
+    dir: on ? t.inDir : [-t.inDir[0], -t.inDir[1]],
+    c0,
+    c1: c0 + w,
+    speed: r.range(BELT.speed[0], BELT.speed[1] + 0.4 * d),
+  };
+}
+
+function layBowl(r, t, at, kind, d) {
+  t.feature = kind;
+  const br = r.range(BOWL.r[0], Math.min(BOWL.r[1], LANE_HALF - 0.05));
+  // On its tile, clear of the rails.
+  const room = LANE_HALF - br - 0.05,
+    way = Math.min(0.3, HALF - br - 0.02);
+  const [x, z] = at(r.range(-way, way), r.range(-room, room));
+  t.bowl = {
+    kind,
+    x,
+    z,
+    r: br,
+    depth: r.range(BOWL.depth[0], BOWL.depth[1] + 0.1 * d),
+  };
+}
+
+// Where a pipe from tile i comes out: the first straight, clear tile 2 to 4
+// on (not the cup's), or −1.
+function outletFor(tiles, i, last) {
+  for (let j = i + 2; j <= Math.min(i + 4, last - 1); j++) {
+    const u = tiles[j];
+    if (
+      isStraight(u) &&
+      !u.feature &&
+      !u.ramp &&
+      !u.bridge &&
+      !u.landing &&
+      !tiles[j - 1].jump
+    )
+      return j;
+  }
+  return -1;
+}
+
+// A pipe on tile i to tile j. Its mouth (x, z) faces the tee against one
+// rail; it comes out of the rail of tile j, on down the lane and across.
+function layPipe(r, tiles, i, j) {
+  const t = tiles[i],
+    dir = t.inDir,
+    cross = right(dir);
+  t.feature = "pipe";
+  const side = r.chance(0.5) ? 1 : -1;
+  const c = side * (LANE_HALF - PIPE.half - 0.04);
+  const u = tiles[j],
+    fwd = u.inDir,
+    ucr = right(fwd);
+  u.feature = "outlet";
+  const oside = r.chance(0.5) ? 1 : -1;
+  const along = r.range(-0.6, 0.4);
+  const off = LANE_HALF - BALL_R - 0.05;
+  let dx = fwd[0] * 0.75 - ucr[0] * oside * 0.66,
+    dz = fwd[1] * 0.75 - ucr[1] * oside * 0.66;
+  const l = Math.hypot(dx, dz);
+  dx /= l;
+  dz /= l;
+  return {
+    tile: i,
+    x: t.cx + dir[0] * PIPE.at + cross[0] * c,
+    z: t.cz + dir[1] * PIPE.at + cross[1] * c,
+    dir,
+    cross,
+    half: PIPE.half,
+    len: PIPE.len,
+    exit: {
+      kind: "under",
+      tileOut: j,
+      x: u.cx + fwd[0] * along + ucr[0] * oside * off,
+      z: u.cz + fwd[1] * along + ucr[1] * oside * off,
+      dx,
+      dz,
+      side: oside,
+      ticks: 40 + 25 * (j - i),
+    },
+  };
+}
+
+// A pipe's sides and closed end, as faces as tall as the pipe, so a ball in
+// the air can pass over it. Its mouth is open.
+function pipeFaces(p) {
+  const P = (along, c) => [
+    p.x + p.dir[0] * along + p.cross[0] * c,
+    p.z + p.dir[1] * along + p.cross[1] * c,
+  ];
+  const w = (a0, c0, a1, c1) => {
+    const [ax, az] = P(a0, c0),
+      [bx, bz] = P(a1, c1);
+    return { ax, az, bx, bz, r: FACE_R, tile: p.tile, h: PIPE.h };
+  };
+  return [
+    w(0, -p.half, p.len, -p.half),
+    w(0, p.half, p.len, p.half),
+    w(p.len, -p.half, p.len, p.half),
+  ];
+}
+
+// The coaster's track at f (0 the station … 1 the far side): straight over
+// the ravine but bowed out sideways into the loop, and humped twice.
+export function trackAt(b, f) {
+  const cr = right(b.dir);
+  const sw = b.sway * Math.sin(Math.PI * f);
+  const y0 = b.from.y,
+    y1 = b.drop.y + COASTER.low;
+  return {
+    x: b.from.x + (b.drop.x - b.from.x) * f + cr[0] * sw,
+    z: b.from.z + (b.drop.z - b.from.z) * f + cr[1] * sw,
+    y:
+      y0 +
+      (y1 - y0) * f +
+      b.hump * (Math.sin(Math.PI * f) + 0.45 * Math.sin(3 * Math.PI * f)),
+  };
+}
+function trackLength(b) {
+  let len = 0,
+    p = trackAt(b, 0);
+  for (let k = 1; k <= 40; k++) {
+    const q = trackAt(b, k / 40);
+    len += Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z);
+    p = q;
+  }
+  return len;
 }
 
 // A non-crossing walk from the tee, which also never runs alongside itself,
@@ -632,7 +1150,7 @@ function free(x, z, fx, fz, seen) {
 // through a pipe set in the rail of an earlier tile.
 // The blimp of a blimp hole: the ramp at the corner's far rail, the dock
 // beyond it, and a stop on the far side at the top of the descent.
-function makeBlimp(r, tiles, loop) {
+function makeBlimp(r, tiles, loop, gen = 1) {
   const { i, j } = loop;
   const t = tiles[i],
     u = tiles[j];
@@ -650,7 +1168,7 @@ function makeBlimp(r, tiles, loop) {
   const drop = [u.cx, u.cz];
   const dist = Math.hypot(drop[0] - at[0], drop[1] - at[1]);
   const fly = Math.round((dist / BLIMP.speed) * 120);
-  return {
+  const b = {
     tile: i,
     to: j,
     dir: d,
@@ -666,14 +1184,43 @@ function makeBlimp(r, tiles, loop) {
     // The ledge out of the corner, which a ball can't climb back up.
     flap: { tile: i, dir: t.outDir },
   };
+  if (gen >= 3) {
+    // The ramp's felt rises where the ramp is drawn, against the rail
+    // (plankAt). The first two generators' rose in the middle of the tile,
+    // and still do, so their putts replay as they were played.
+    t.plank.exact = true;
+    if (loop.kind === "coaster") {
+      const C = COASTER;
+      b.kind = "coaster";
+      // The track bows out over the ravine, into the loop, and humps.
+      b.sway = loop.s * r.range(0.5, 1.0);
+      b.hump = r.range(...C.hump);
+      b.wait = C.wait;
+      b.stay = C.stay;
+      b.fly = Math.round((trackLength(b) / C.speed) * 120);
+      b.period = C.wait + C.stay + 2 * b.fly;
+      b.phase = r.int(0, b.period - 1);
+    }
+  }
+  return b;
 }
 
-function makeStructure(r, tiles, i, gen = 1) {
+function makeStructure(r, tiles, i, gen = 1, memo) {
   const t = tiles[i];
   const dir = t.inDir,
     cross = right(dir);
   const kinds = ["windmill", "windmill", "house", "barn", "ship"];
-  const kind = r.pick(gen >= 2 ? [...kinds, "lighthouse"] : kinds);
+  // The third generator leans away from the kinds the round has had.
+  const kind =
+    gen >= 3
+      ? pickW(
+          r,
+          [...new Set(kinds), "lighthouse"].map((k) => [
+            k,
+            (k === "windmill" ? 2 : 1) * 0.5 ** (memo.kinds[k] || 0),
+          ]),
+        )
+      : r.pick(gen >= 2 ? [...kinds, "lighthouse"] : kinds);
   if (kind === "lighthouse") {
     const L = LIGHTHOUSE;
     return {
@@ -891,6 +1438,31 @@ function railsOf(tiles) {
         continue;
       }
       if (
+        t.camber &&
+        !same(d, t.camber.dir) &&
+        !same(d, [-t.camber.dir[0], -t.camber.dir[1]])
+      ) {
+        // Beside a camber the rail follows the felt: level where the tilt
+        // is whole, sloping where it eases in, in three pieces end to end.
+        const k = s[0] * t.camber.dir[0] + s[1] * t.camber.dir[1];
+        const e = HALF - t.camber.blend;
+        for (const [a0, a1] of [
+          [-HALF, -e],
+          [-e, e],
+          [e, HALF],
+        ])
+          walls.push({
+            ax: mx + s[0] * a0 * k,
+            az: mz + s[1] * a0 * k,
+            bx: mx + s[0] * a1 * k,
+            bz: mz + s[1] * a1 * k,
+            r: WALL_R,
+            tile: i,
+            bank: true,
+          });
+        continue;
+      }
+      if (
         t.bridge &&
         !same(d, t.bridge.dir) &&
         !same(d, [-t.bridge.dir[0], -t.bridge.dir[1]])
@@ -927,7 +1499,7 @@ function railsOf(tiles) {
 }
 
 // Trees, rocks and hippos around the lane, never on it.
-function scenery(r, hole) {
+function scenery(r, hole, gen = 1) {
   let minX = Infinity,
     maxX = -Infinity,
     minZ = Infinity,
@@ -953,6 +1525,9 @@ function scenery(r, hole) {
           Math.abs(t.cx - x) < TILE * 1.05 && Math.abs(t.cz - z) < TILE * 1.05,
       );
     if (near) continue;
+    // Nothing standing in the blimp's pond or the coaster's ravine (from
+    // the third generator: the first two's courses keep their scenery).
+    if (gen >= 3 && hole.blimp && underWay(hole.blimp, x, z)) continue;
     const roll = r.next();
     out.push({
       kind: roll < 0.62 ? "tree" : roll < 0.84 ? "rock" : "hippo",
@@ -963,6 +1538,19 @@ function scenery(r, hole) {
     });
   }
   return out;
+}
+
+// Is (x, z) within the pond or ravine under a blimp's or coaster's way
+// across (scene.js draws it 2.2 to 2.4 either side of the way)?
+function underWay(b, x, z) {
+  const ex = b.drop.x - b.from.x,
+    ez = b.drop.z - b.from.z;
+  const l2 = ex * ex + ez * ez;
+  const u = Math.max(
+    0,
+    Math.min(1, ((x - b.from.x) * ex + (z - b.from.z) * ez) / l2),
+  );
+  return Math.hypot(b.from.x + ex * u - x, b.from.z + ez * u - z) < 3.2;
 }
 
 // ── Lookups physics.js and scene.js share ────────────────────────────────────
@@ -1011,7 +1599,65 @@ export function feltOf(t, x, z) {
   }
   if (t.rollers) return t.level * STEP_H + rollersAt(t, x, z)[0];
   if (t.moguls) return t.level * STEP_H + mogulsAt(t.moguls, x, z)[0];
+  if (t.camber) return t.level * STEP_H + camberAt(t, x, z)[0];
+  if (t.bowl) return t.level * STEP_H + bowlAt(t.bowl, x, z)[0];
   return t.level * STEP_H;
+}
+
+// A camber's height above the level at (x, z), and its rise along x and z
+// per unit: the tilt across the lane, eased in (smoothstep) over `blend`
+// from each end of the tile.
+function camberAt(t, x, z) {
+  const cb = t.camber,
+    [dx, dz] = cb.dir;
+  const rx = x - t.cx,
+    rz = z - t.cz;
+  const a = rx * dx + rz * dz,
+    c = -rx * dz + rz * dx;
+  const u = Math.max(0, Math.min(1, (HALF - Math.abs(a)) / cb.blend));
+  const e = u * u * (3 - 2 * u);
+  const de =
+    u > 0 && u < 1 ? ((-6 * u * (1 - u)) / cb.blend) * Math.sign(a) : 0;
+  const ha = cb.tilt * c * de,
+    hc = cb.tilt * e;
+  return [cb.tilt * c * e, ha * dx - hc * dz, ha * dz + hc * dx];
+}
+
+// A bowl's or volcano's height above the level at (x, z), and its rise
+// along x and z per unit. A bowl is a (1 + cos) dish; a volcano that dish
+// turned up, less a crater of the same shape at its top.
+function bowlAt(b, x, z) {
+  const dx = x - b.x,
+    dz = z - b.z;
+  const rho = Math.hypot(dx, dz);
+  if (rho >= b.r) return [0, 0, 0];
+  const k = Math.PI / b.r;
+  let h = (b.depth * (1 + Math.cos(k * rho))) / 2,
+    dh = (-b.depth * k * Math.sin(k * rho)) / 2;
+  if (b.kind === "bowl") {
+    h = -h;
+    dh = -dh;
+  } else {
+    const rc = b.r * BOWL.crater,
+      kc = Math.PI / rc;
+    if (rho < rc) {
+      h -= (0.6 * b.depth * (1 + Math.cos(kc * rho))) / 2;
+      dh += (0.6 * b.depth * kc * Math.sin(kc * rho)) / 2;
+    }
+  }
+  const g = rho > 1e-9 ? dh / rho : 0;
+  return [h, g * dx, g * dz];
+}
+
+// The belt under (x, z), as the velocity it drags a ball toward, or null.
+export function beltAt(hole, x, z) {
+  const t = tileAt(hole, x, z);
+  if (!t || !t.belt) return null;
+  const b = t.belt,
+    [dx, dz] = t.inDir;
+  const c = -(x - t.cx) * dz + (z - t.cz) * dx;
+  if (c < b.c0 || c > b.c1) return null;
+  return [b.dir[0] * b.speed, b.dir[1] * b.speed];
 }
 
 // Rollers' height above the flat at (x, z), and its rise along the lane per
@@ -1097,12 +1743,21 @@ export function slopeAt(hole, x, z) {
     const [, gx, gz] = mogulsAt(t.moguls, x, z);
     return [-gx, -gz];
   }
+  if (t.camber) {
+    const [, gx, gz] = camberAt(t, x, z);
+    return [-gx, -gz];
+  }
+  if (t.bowl) {
+    const [, gx, gz] = bowlAt(t.bowl, x, z);
+    return [-gx, -gz];
+  }
   return [0, 0];
 }
 
-// Is tile t's felt bumpy (rollers or moguls), where a fast ball can leave
-// the crests and land on a slope?
-export const bumpy = (t) => !!(t && (t.rollers || t.moguls));
+// Is tile t's felt bumpy (rollers, moguls, a bowl or a volcano), where a
+// fast ball can leave the crests and land on a slope, and a slow one comes
+// to rest only at the bottom of a dip?
+export const bumpy = (t) => !!(t && (t.rollers || t.moguls || t.bowl));
 
 // How far up a gangplank or the blimp's ramp (x, z) is, 0 at its foot … 1 at the hatch,
 // or null off it.
@@ -1112,6 +1767,14 @@ function plankAt(t, x, z) {
     rz = z - t.cz;
   const a = rx * p.dir[0] + rz * p.dir[1];
   const c = rx * -p.dir[1] + rz * p.dir[0];
+  // Where it is (third generator's blimps and coasters). The first two
+  // generators' blimp ramps rise where the ship's gangplank would, in the
+  // middle of the tile: their putts were played on that felt, so it stays.
+  if (p.exact) {
+    if (Math.abs(c - p.c) > p.half || a < p.end - p.len || a > p.end)
+      return null;
+    return (a - (p.end - p.len)) / p.len;
+  }
   if (Math.abs(c) > DOOR_W / 2 || a < STRUCT_FRONT - p.len || a > STRUCT_FRONT)
     return null;
   return (a - (STRUCT_FRONT - p.len)) / p.len;
@@ -1140,9 +1803,10 @@ export function offBridge(hole, x, z) {
 // Where the blimp is in its timetable at tick k: "dock" (waiting at the
 // ramp), "out" (flying to the far side), "stay" or "back"; how far through
 // that stretch (0…1); and where its gondola floor is.
+// A roller coaster (b.kind) keeps its own timetable and runs its track.
 export function blimpAt(b, k) {
-  const W = BLIMP.wait,
-    S = BLIMP.stay,
+  const W = b.wait ?? BLIMP.wait,
+    S = b.stay ?? BLIMP.stay,
     F = b.fly;
   let p = (b.phase + k) % b.period;
   if (p < 0) p += b.period;
@@ -1159,6 +1823,14 @@ export function blimpAt(b, k) {
         : leg === "out"
           ? ease(u)
           : 1 - ease(u);
+  if (b.kind === "coaster")
+    return {
+      leg,
+      u,
+      ...trackAt(b, f),
+      f,
+      toFar: leg === "dock" ? W - p + F : 0,
+    };
   const y0 = b.from.y,
     y1 = b.drop.y + BLIMP.low;
   const lift =

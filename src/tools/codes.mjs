@@ -27,7 +27,7 @@
 // lays them out; a change to that generator changes what a code shows, so
 // run it again after one.
 
-import { makeHole, holeSeed, GEN } from "../web/scripts/course.js";
+import { courseHole, GEN } from "../web/scripts/course.js";
 import { seedCode } from "../web/scripts/share.js";
 import { hash } from "../web/scripts/rng.js";
 
@@ -54,7 +54,13 @@ const OBSTACLES = [
   ],
   ["Pirate ship (with its flag)", (h) => kind(h, "ship")],
   ["Lighthouse", (h) => kind(h, "lighthouse")],
-  ["Blimp", (h) => !!h.blimp],
+  ["Blimp", (h) => !!h.blimp && h.blimp.kind !== "coaster"],
+  ["Cambered tile", (h) => h.tiles.some((t) => t.camber)],
+  ["Conveyor belt", (h) => h.tiles.some((t) => t.belt)],
+  ["Bowl", (h) => h.tiles.some((t) => t.bowl?.kind === "bowl")],
+  ["Volcano", (h) => h.tiles.some((t) => t.bowl?.kind === "volcano")],
+  ["Tunnel pipe", (h) => h.pipes?.length > 0],
+  ["Roller coaster", (h) => h.blimp?.kind === "coaster"],
 ];
 const kind = (h, k) => h.structures.some((s) => s.kind === k);
 
@@ -62,7 +68,9 @@ const kind = (h, k) => h.structures.some((s) => s.kind === k);
 // place in the round counts from 0), and it is the round's gentlest; some
 // things never come on it (the blimp wants a hole a sixth of the way in),
 // so for those the earliest hole of a 9-hole round that has one stands in.
-const holeOf = (seed, i) => makeHole(holeSeed(seed, i), i, 9, 0, GEN);
+// (From the third generator a hole depends on the holes before it in its
+// round: courseHole lays them out first.)
+const holeOf = (seed, i) => courseHole(seed, i, 9, 0, GEN);
 const seeds = [];
 for (let n = 0; seeds.length < 40000; n++) seeds.push(hash(`codes:${n}`));
 const first = seeds.map((s) => ({
@@ -138,12 +146,13 @@ for (const o of own)
   out.push(
     `| ${o.name} | ${o.code ? `\`${o.code}\`` : "none found"} | ${o.hole ?? ""} |`,
   );
-if (own.some((o) => o.hole === 2))
+const later = own.filter((o) => o.hole > 1).map((o) => o.name.toLowerCase());
+if (later.length)
   out.push(
     "",
-    "The blimp never comes on a first hole: the generator keeps it for holes",
-    "more than a sixth of the way into a round. Its code puts it on the hole",
-    "shown instead, in a **9-hole** round (at 18 holes, every hole after the",
-    "first is laid out differently).",
+    `Some things never come on a first hole (${later.join(", ")}): the`,
+    "generator keeps them for holes further into a round. Their codes put",
+    "them on the hole shown instead, in a **9-hole** round (at 18 holes,",
+    "every hole after the first is laid out differently).",
   );
 console.log(out.join("\n"));
