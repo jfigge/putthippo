@@ -557,6 +557,11 @@ export function boot({ createRenderer, w = window }) {
     // `power` is the meter; what is struck and sent is the speed it maps to.
     const shot = quantise(angle, powerFor(power));
     G.phase = "roll";
+    // Swing round behind the putt as it goes. The arrow keys turn the view
+    // with the aim, but a pull can't (the pull is read off the view's own
+    // felt, so turning it would move the aim under a still finger): on a
+    // touch screen, without this, the view never came round behind the ball.
+    G.yawTo = shot.a;
     view.hideAim();
     $("power").classList.add("hidden");
     sfx.putt(shot.p);
